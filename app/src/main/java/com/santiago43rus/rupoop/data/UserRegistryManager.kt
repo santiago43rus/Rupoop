@@ -210,30 +210,114 @@ class UserRegistryManager(private val context: Context) {
     }
 
     fun addToPlaylist(playlistName: String, video: SearchResult): Boolean {
+        val now = System.currentTimeMillis()
         val playlists = registry.playlists.toMutableList()
         val index = playlists.indexOfFirst { it.name == playlistName }
         if (index != -1) {
             val p = playlists[index]
             if (!p.videos.any { it.videoUrl == video.videoUrl }) {
-                playlists[index] = p.copy(videos = listOf(video) + p.videos)
+                playlists[index] = p.copy(
+                    videos = p.videos + video,
+                    orderUpdatedAt = now
+                )
                 updateRegistry(registry.copy(playlists = playlists))
                 return true
             } else {
                 return false
             }
         } else {
-            playlists.add(Playlist(id = System.currentTimeMillis().toString(), name = playlistName, videos = listOf(video)))
+            playlists.add(
+                Playlist(
+                    id = now.toString(),
+                    name = playlistName,
+                    videos = listOf(video),
+                    orderUpdatedAt = now
+                )
+            )
             updateRegistry(registry.copy(playlists = playlists))
             return true
         }
     }
 
-    fun removeFromPlaylist(playlistId: String, videoUrl: String) {
+    fun saveChannelPlaylist(title: String, videos: List<SearchResult>, sourceUrl: String): Playlist {
+        val now = System.currentTimeMillis()
+        val distinctVideos = videos.distinctBy { it.videoUrl }
+        val playlists = registry.playlists.toMutableList()
+
+        val existingBySourceIdx = playlists.indexOfFirst { it.sourceUrl != null && it.sourceUrl == sourceUrl }
+        if (existingBySourceIdx != -1) {
+            val existing = playlists[existingBySourceIdx]
+            val merged = (existing.videos + distinctVideos).distinctBy { it.videoUrl }
+            val updated = existing.copy(
+                name = title.ifBlank { existing.name },
+                videos = merged,
+                orderUpdatedAt = now
+            )
+            playlists[existingBySourceIdx] = updated
+            updateRegistry(registry.copy(playlists = playlists))
+            return updated
+        }
+
+        val baseName = title.trim().ifBlank { "Плейлист" }
+        var candidateName = baseName
+        var suffix = 2
+        while (playlists.any { it.name.equals(candidateName, ignoreCase = true) }) {
+            candidateName = "$baseName ($suffix)"
+            suffix++
+        }
+
+        val created = Playlist(
+            id = now.toString(),
+            name = candidateName,
+            videos = distinctVideos,
+            sourceUrl = sourceUrl,
+            orderUpdatedAt = now
+        )
+        playlists.add(created)
+        updateRegistry(registry.copy(playlists = playlists))
+        return created
+    }
+
+    fun renamePlaylist(playlistId: String, newName: String): Boolean {
+        val trimmed = newName.trim()
+        if (trimmed.isBlank()) return false
+        val playlists = registry.playlists.toMutableList()
+        val index = playlists.indexOfFirst { it.id == playlistId }
+        if (index == -1) return false
+        val current = playlists[index]
+        if (current.name == trimmed) return true
+        if (playlists.any { it.id != playlistId && it.name.equals(trimmed, ignoreCase = true) }) {
+            return false
+        }
+        playlists[index] = current.copy(name = trimmed)
+        updateRegistry(registry.copy(playlists = playlists))
+        return true
+    }
+
+    fun updatePlaylistVideosOrder(playlistId: String, orderedVideos: List<SearchResult>) {
+        val now = System.currentTimeMillis()
         val playlists = registry.playlists.toMutableList()
         val index = playlists.indexOfFirst { it.id == playlistId }
         if (index != -1) {
             val p = playlists[index]
-            playlists[index] = p.copy(videos = p.videos.filterNot { it.videoUrl == videoUrl })
+            playlists[index] = p.copy(
+                videos = orderedVideos.distinctBy { it.videoUrl },
+                orderUpdatedAt = now
+            )
+            updateRegistry(registry.copy(playlists = playlists))
+        }
+    }
+
+    fun removeFromPlaylist(playlistId: String, videoUrl: String) {
+        val now = System.currentTimeMillis()
+        val playlists = registry.playlists.toMutableList()
+        val index = playlists.indexOfFirst { it.id == playlistId }
+        if (index != -1) {
+            val p = playlists[index]
+            playlists[index] = p.copy(
+                videos = p.videos.filterNot { it.videoUrl == videoUrl },
+                orderUpdatedAt = now
+            )
             updateRegistry(registry.copy(playlists = playlists))
         }
     }

@@ -2,8 +2,10 @@ package com.santiago43rus.rupoop
 
 import com.santiago43rus.rupoop.parser.JsPackerUnpacker
 import com.santiago43rus.rupoop.parser.OkVideoParser
+import com.santiago43rus.rupoop.parser.UnifiedWebVideoParser
 import com.santiago43rus.rupoop.parser.UniversalVideoParser
 import com.santiago43rus.rupoop.parser.VkVideoParser
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -176,5 +178,133 @@ class UniversalVideoParserTest {
         assertEquals("2 серия", episodes[1].first)
         assertEquals(1, episodes[1].second)
         assertEquals("https://lordfilm.top/123-devochka-kozochka-1-sezon-2-seriya.html", episodes[1].third)
+    }
+
+    @Test
+    fun testPlayerRelayExtractionAndJson() {
+        val relayHtml = """
+            <div class="page__player tabs-block" data-player-anime-id="6348">
+                <div class="player-slot" data-player-slot="0" data-player-title="Плеер Alloha"></div>
+                <div class="player-slot" data-player-slot="1" data-player-title="Плеер Collaps"></div>
+            </div>
+        """.trimIndent()
+
+        val slots = UnifiedWebVideoParser.extractPlayerRelayRequests(relayHtml)
+        assertEquals(2, slots.size)
+        assertEquals("6348", slots[0].animeId)
+        assertEquals("0", slots[0].slot)
+        assertEquals("1", slots[1].slot)
+
+        val iframeJson = """{"status":true,"data":{"kind":"iframe","src":"https:\/\/api.nextembed.ws\/embed\/movie\/93499"}}"""
+        val parsedIframe = UnifiedWebVideoParser.parsePlayerRelayJson(iframeJson)
+        assertNotNull(parsedIframe)
+        assertEquals("iframe", parsedIframe?.kind)
+        assertEquals("https://api.nextembed.ws/embed/movie/93499", parsedIframe?.src)
+
+        val cvhJson = """{"status":true,"data":{"kind":"cvh","titleId":"401","publisherId":"10624","aggregator":"kp"}}"""
+        val parsedCvh = UnifiedWebVideoParser.parsePlayerRelayJson(cvhJson)
+        assertNotNull(parsedCvh)
+        assertEquals("cvh", parsedCvh?.kind)
+        assertEquals("401", parsedCvh?.titleId)
+        assertEquals("10624", parsedCvh?.publisherId)
+    }
+
+    @Test
+    fun testCollapsLokTokenAndSeasonsParsing() {
+        val collapsHtml = """
+            <script>
+                var lok = 1, d5f973445064= "5eb7c50a";
+                makePlayer({
+                    playlist: {
+                        seasons: [
+                            {
+                                "season": 1,
+                                "episodes": [
+                                    {"episode": "1", "hls": "https:\/\/cdn.example.com\/s1e1\/master.m3u8?t=123", "audio": {"names": ["Syncmer", "Original"]}},
+                                    {"episode": "2", "hls": "https:\/\/cdn.example.com\/s1e2\/master.m3u8?t=123", "audio": {"names": ["Syncmer"]}}
+                                ]
+                            },
+                            {
+                                "season": 2,
+                                "episodes": [
+                                    {"episode": "1", "hls": "https:\/\/cdn.example.com\/s2e1\/master.m3u8?t=456"}
+                                ]
+                            }
+                        ]
+                    }
+                });
+            </script>
+        """.trimIndent()
+
+        val lok = UnifiedWebVideoParser.extractCollapsLokToken(collapsHtml)
+        assertEquals("5eb7c50a", lok)
+
+        val episodes = UnifiedWebVideoParser.extractEpisodesFromHtml(collapsHtml, "https://api.nextembed.ws/embed/serial/123")
+        assertEquals(3, episodes.size)
+        assertEquals("https://cdn.example.com/s1e1/master.m3u8?t=123&5eb7c50a", episodes[0].streamUrl)
+        assertEquals(2, episodes[0].audioTracks.size)
+        assertEquals("Syncmer", episodes[0].audioTracks[0].name)
+        assertEquals(2, episodes[2].seasonNumber)
+        assertEquals("https://cdn.example.com/s2e1/master.m3u8?t=456&5eb7c50a", episodes[2].streamUrl)
+    }
+
+    @Test
+    fun testTrailerFramesFiltered() {
+        assertTrue(UnifiedWebVideoParser.isTrailerOrAdFrame("/youtube.html?file=https://www.youtube.com/embed/abc"))
+        assertTrue(UnifiedWebVideoParser.isTrailerOrAdFrame("https://absciss.algonoew.online/t?token_movie=abc"))
+        assertFalse(UnifiedWebVideoParser.isTrailerOrAdFrame("https://api.nextembed.ws/embed/movie/93499"))
+        assertFalse(UnifiedWebVideoParser.isTrailerOrAdFrame("https://absciss.algonoew.online/?token_movie=abc"))
+    }
+
+    @Test
+    fun testShizaHdDecodingAndPlaylist() {
+        val plain = "[Auto]https://bd.shizahd.pro/api/m/179fc2f5ec6d44fd/hls.m3u8?s=1&e=1&v=0&key=53d46822927ac5016c1d8394,[1080p]https://bd.shizahd.pro/api/m/179fc2f5ec6d44fd/hls.m3u8?s=1&e=1&v=0&key=53d46822927ac5016c1d8394&q=1080"
+        val b64 = java.util.Base64.getEncoder().encodeToString(plain.toByteArray(Charsets.UTF_8))
+        val sampleEncoded = "#2" + b64.substring(0, 64) + "/shiza/YWY1UEZR" + b64.substring(64, 128) + "/s/shiza/dWFKSVJs" + b64.substring(128)
+        val decodedUrl = UnifiedWebVideoParser.decodePlayerJsEncodedFile(sampleEncoded, "https://bd.shizahd.pro/iframe/179fc2f5ec6d44fd")
+        assertNotNull("Decoded ShizaHD URL should not be null", decodedUrl)
+        assertTrue("Expected Auto adaptive m3u8 URL, got $decodedUrl", decodedUrl!!.contains("hls.m3u8") && !decodedUrl.contains("&q="))
+
+        val serialJson = """
+            [
+              {"title":"1 серия","folder":[{"title":"оригинальный","file":"$sampleEncoded"}]},
+              {"title":"2 серия","folder":[{"title":"оригинальный","file":"$sampleEncoded"}]}
+            ]
+        """.trimIndent()
+        val episodes = mutableListOf<com.santiago43rus.rupoop.parser.Episode>()
+        val tracks = mutableListOf<com.santiago43rus.rupoop.parser.AudioTrackSource>()
+        UnifiedWebVideoParser.parseShizaHdPlaylist(serialJson, "https://bd.shizahd.pro/iframe/179fc2f5ec6d44fd", "ShizaHD", episodes, tracks)
+        assertEquals(2, episodes.size)
+        assertEquals(1, episodes[0].seasonNumber)
+        assertEquals(1, episodes[0].episodeNumber)
+        assertEquals("оригинальный", episodes[0].audioTracks.first().name)
+    }
+
+    @Test
+    fun testCdnVideoHubEpisodeLazyResolution() = runBlocking {
+        val parsed = UniversalVideoParser.parse("https://plapi.cdnvideohub.com/api/v1/player/sv/video/19163582454322")
+        assertNotNull("CdnVideoHub lazy episode resolution should succeed", parsed)
+        assertTrue("Expected playable stream URL, got ${parsed?.streamUrl}",
+            parsed!!.streamUrl.contains(".m3u8") || parsed.streamUrl.contains(".mp4"))
+    }
+
+    @Test
+    fun testLiveLordfilmPlaybackExtraction() = runBlocking {
+        val urls = listOf(
+            "https://lordfilm.org/93368-polden.html",
+            "https://lordfilm.org/91308-devochka-kozochka.html",
+            "https://lordfilm.org/11399-chelovek-pauk-2017.html",
+            "https://lordfilm.org/77015-hraniteli-sokrovisch.html",
+            "https://lordserials.online/17905-brak-eto-prekrasno-brak-prekrasen.html",
+            "https://lordserials.bz/8130-cernoe-solnce.html"
+        )
+        for (url in urls) {
+            val parsed = UniversalVideoParser.parse(url)
+            println("Parsed $url -> stream=${parsed?.streamUrl}, episodes=${parsed?.episodes?.size}, tracks=${parsed?.audioTracks?.size}")
+            assertNotNull("Expected stream for $url", parsed)
+            assertTrue("Expected non-blank streamUrl for $url", !parsed?.streamUrl.isNullOrBlank())
+            assertTrue("Expected playable stream (not raw JSON endpoint) for $url: ${parsed?.streamUrl}",
+                parsed!!.streamUrl.contains(".m3u8") || parsed.streamUrl.contains(".mp4") || parsed.streamUrl.contains("okcdn.ru"))
+        }
     }
 }

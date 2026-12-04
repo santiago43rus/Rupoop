@@ -55,7 +55,7 @@ object UniversalVideoParser {
         return clean.endsWith(".m3u8") || clean.endsWith(".mp4") || clean.endsWith(".mkv") || clean.endsWith(".webm")
     }
 
-    suspend fun parse(rawUrl: String): ParsedVideo? = withContext(Dispatchers.IO) {
+    suspend fun parse(rawUrl: String, extraHeaders: Map<String, String> = emptyMap()): ParsedVideo? = withContext(Dispatchers.IO) {
         var url = rawUrl.trim()
         if (!url.startsWith("http://") && !url.startsWith("https://")) {
             url = "https://$url"
@@ -118,19 +118,28 @@ object UniversalVideoParser {
             // 5. CdnVideoHub direct video API endpoint
             if (url.contains("plapi.cdnvideohub.com/api/v1/player/sv/video/")) {
                 try {
-                    val req = okhttp3.Request.Builder()
-                        .url(url)
-                        .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36")
-                        .header("Accept", "application/json")
-                        .header("Origin", "https://player.cdnvideohub.com")
-                        .header("Referer", "https://player.cdnvideohub.com/")
-                        .build()
+                    val ua = extraHeaders["User-Agent"] ?: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
                     val client = okhttp3.OkHttpClient.Builder()
                         .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
                         .readTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
                         .build()
-                    val resp = client.newCall(req).execute()
-                    if (resp.isSuccessful) {
+                    val candidateOrigins = listOfNotNull(
+                        extraHeaders["Origin"]?.takeIf { it.isNotBlank() && !it.contains("player.cdnvideohub.com") },
+                        "https://lordserials.fan",
+                        "https://lordserials.online",
+                        "https://lordserials.bz"
+                    ).distinct()
+
+                    for (origin in candidateOrigins) {
+                        val req = okhttp3.Request.Builder()
+                            .url(url)
+                            .header("User-Agent", ua)
+                            .header("Accept", "application/json")
+                            .header("Origin", origin)
+                            .header("Referer", "$origin/")
+                            .build()
+                        val resp = client.newCall(req).execute()
+                        if (!resp.isSuccessful) continue
                         val body = resp.body.string()
                         val hls = Regex(""""hlsUrl"\s*:\s*"([^"]+)"""").find(body)?.groupValues?.get(1)
                             ?: Regex(""""mpegFullHdUrl"\s*:\s*"([^"]+)"""").find(body)?.groupValues?.get(1)
@@ -144,9 +153,9 @@ object UniversalVideoParser {
                                 title = "Серия",
                                 authorName = "Lordfilm",
                                 headers = mapOf(
-                                    "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
-                                    "Referer" to "https://player.cdnvideohub.com/",
-                                    "Origin" to "https://player.cdnvideohub.com"
+                                    "User-Agent" to ua,
+                                    "Referer" to "$origin/",
+                                    "Origin" to origin
                                 ),
                                 sourceName = "Lordfilm"
                             )
@@ -154,6 +163,24 @@ object UniversalVideoParser {
                     }
                 } catch (e: Exception) {
                     Log.w(TAG, "Error parsing direct CdnVideoHub video API: $url", e)
+                }
+            }
+
+            // 5.5 Balancer parsed.json lazy episode/track resolution
+            if (url.contains("parsed.json", ignoreCase = true)) {
+                val resolvedM3u8 = UnifiedWebVideoParser.resolveBalancerParsedJson(
+                    url,
+                    extraHeaders["Referer"] ?: url
+                )
+                if (!resolvedM3u8.isNullOrBlank()) {
+                    return@withContext ParsedVideo(
+                        videoUrl = url,
+                        streamUrl = resolvedM3u8,
+                        title = "Серия",
+                        authorName = "Lordfilm",
+                        headers = extraHeaders.ifEmpty { UnifiedWebVideoParser.buildHeaders(url) },
+                        sourceName = "Lordfilm"
+                    )
                 }
             }
 

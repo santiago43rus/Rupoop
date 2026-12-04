@@ -1,10 +1,17 @@
 package com.santiago43rus.rupoop.parser
 
-import android.util.Base64
 import android.util.Log
 import com.santiago43rus.rupoop.network.RetrofitClient
+import java.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.FormBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -131,9 +138,44 @@ object UnifiedWebVideoParser {
                 return@withContext cdnVideoHubResult.copy(videoUrl = url)
             }
 
-            // 5. Find iframes and balancer links on page
-            val iframes = extractPotentialPlayerUrls(html, normalizedUrl)
+            // 4.5. Lordfilm player-relay (data-player-anime-id / data-player-slot via mod=player)
             val foundPlayerVideos = mutableListOf<ParsedVideo>()
+            val relayIframes = mutableListOf<String>()
+            val relaySlots = extractPlayerRelayRequests(html)
+            if (relaySlots.isNotEmpty()) {
+                val origin = getOrigin(normalizedUrl)
+                for (slot in relaySlots) {
+                    val relayResp = fetchPlayerRelaySlot(origin, slot.animeId, slot.slot) ?: continue
+                    when (relayResp.kind) {
+                        "cvh" -> {
+                            val tId = relayResp.titleId
+                            if (!tId.isNullOrBlank()) {
+                                val cvhRes = resolveCdnVideoHubParams(
+                                    titleId = tId,
+                                    pubId = relayResp.publisherId ?: "1580",
+                                    aggr = relayResp.aggregator ?: "kp",
+                                    pageUrl = normalizedUrl,
+                                    fallbackTitle = title,
+                                    fallbackThumbnail = thumbnail,
+                                    sourceName = "CdnVideoHub"
+                                )
+                                if (cvhRes != null) {
+                                    foundPlayerVideos.add(cvhRes.copy(videoUrl = url))
+                                }
+                            }
+                        }
+                        "iframe" -> {
+                            val src = relayResp.src
+                            if (!src.isNullOrBlank() && !isTrailerOrAdFrame(src)) {
+                                relayIframes.add(resolveUrl(normalizedUrl, src))
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 5. Find iframes and balancer links on page
+            val iframes = prioritizePlayerUrls(relayIframes + extractPotentialPlayerUrls(html, normalizedUrl))
 
             for (iframeUrl in iframes) {
                 // If iframe is Rutube
@@ -191,7 +233,8 @@ object UnifiedWebVideoParser {
                 }
 
                 // Generic web player iframe (Collaps, Lumex, VideoCDN, Kodik, Alloha, Voidboost, Aniboom, Ashdi, Bazon, Vibix, etc.)
-                var playerVideo = parsePlayerIframe(iframeUrl, normalizedUrl, title, thumbnail, hostName)
+                val balancerName = detectBalancerName(iframeUrl, hostName)
+                var playerVideo = parsePlayerIframe(iframeUrl, normalizedUrl, title, thumbnail, balancerName)
                 if (playerVideo != null) {
                     if (playerVideo.episodes.isEmpty()) {
                         val pageEpisodes = extractEpisodesFromHtml(html, normalizedUrl)
@@ -279,11 +322,25 @@ object UnifiedWebVideoParser {
             val rawHtml = response.body.string()
             val html = JsPackerUnpacker.unpack(rawHtml)
 
-            // 1. Direct stream in player HTML
-            val streamUrl = extractStreamFromPlayerHtml(html, iframeUrl)
-            if (streamUrl != null) {
-                val resolvedStream = resolveUrl(iframeUrl, streamUrl)
-                val episodes = extractEpisodesFromHtml(html, iframeUrl)
+            // 0. ShizaHD player (window.SHZ = { file: "/api/m/.../list.txt?key=..." })
+            if (html.contains("window.SHZ") || iframeUrl.contains("shizahd.pro", ignoreCase = true)) {
+                val shzResult = parseShizaHdPlayer(html, iframeUrl, referrerUrl, fallbackTitle, fallbackThumbnail, sourceName)
+                if (shzResult != null) return@withContext shzResult
+            }
+
+            // 0.5. Balancer-API player (window.ENV_BASE_URL + window.REQUEST_HEADERS)
+            if (html.contains("ENV_BASE_URL") && html.contains("DLE-API-TOKEN")) {
+                val balancerResult = parseBalancerApiPlayer(html, iframeUrl, referrerUrl, fallbackTitle, fallbackThumbnail, sourceName)
+                if (balancerResult != null) return@withContext balancerResult
+            }
+
+            // 1. Direct stream in player HTML (with Collaps lok suffix & seasons support)
+            val lokToken = extractCollapsLokToken(html)
+            val episodes = extractEpisodesFromHtml(html, iframeUrl)
+            val rawStreamUrl = extractStreamFromPlayerHtml(html, iframeUrl)
+                ?: episodes.firstOrNull()?.streamUrl
+            if (rawStreamUrl != null) {
+                val resolvedStream = appendCollapsLokToken(resolveUrl(iframeUrl, rawStreamUrl), lokToken)
                 return@withContext ParsedVideo(
                     videoUrl = referrerUrl,
                     streamUrl = resolvedStream,
@@ -312,7 +369,13 @@ object UnifiedWebVideoParser {
         }
     }
 
-    private fun extractEpisodesFromHtml(html: String, baseUrl: String): List<Episode> {
+    internal fun extractEpisodesFromHtml(html: String, baseUrl: String): List<Episode> {
+        val lokToken = extractCollapsLokToken(html)
+        val collapsEpisodes = extractCollapsEpisodesFromHtml(html, baseUrl, lokToken)
+        if (collapsEpisodes.isNotEmpty()) {
+            return collapsEpisodes
+        }
+
         val list = mutableListOf<Episode>()
         val seen = mutableSetOf<String>()
 
@@ -354,68 +417,7 @@ object UnifiedWebVideoParser {
             }
         }
 
-        // 3. Stravers / Ascorbic / Lordfilm fileList JSON pattern: const fileList = JSON.parse('{"type":"serial",..."all":{"1":{"1":...
-        if (list.isEmpty()) {
-            try {
-                val fileListPattern = Pattern.compile("""fileList\s*=\s*JSON\.parse\(['"](\{.*?\})['"]\)""")
-                val fileListMatcher = fileListPattern.matcher(html)
-                if (fileListMatcher.find()) {
-                    val rawJson = fileListMatcher.group(1)?.replace("""\'""", "'")?.replace("""\"""", "\"") ?: ""
-                    val rootJson = org.json.JSONObject(rawJson)
-                    val allObj = rootJson.optJSONObject("all")
-                    if (allObj != null) {
-                        val seasonKeys = allObj.keys()
-                        while (seasonKeys.hasNext()) {
-                            val sKey = seasonKeys.next()
-                            val sNum = sKey.toIntOrNull() ?: 1
-                            val episodesObj = allObj.optJSONObject(sKey) ?: continue
-                            val epKeys = episodesObj.keys()
-                            while (epKeys.hasNext()) {
-                                val epKey = epKeys.next()
-                                val epNum = epKey.toIntOrNull() ?: continue
-                                val transObj = episodesObj.optJSONObject(epKey) ?: continue
-                                val tracks = mutableListOf<AudioTrackSource>()
-                                val tKeys = transObj.keys()
-                                while (tKeys.hasNext()) {
-                                    val tKey = tKeys.next()
-                                    val tItem = transObj.optJSONObject(tKey) ?: continue
-                                    val vidId = tItem.optString("id").takeIf { it.isNotBlank() }
-                                        ?: tItem.optString("id_file").takeIf { it.isNotBlank() }
-                                    val tName = tItem.optString("translation").takeIf { it.isNotBlank() } ?: "Стандартная"
-                                    if (vidId != null) {
-                                        val epStream = "https://plapi.cdnvideohub.com/api/v1/player/sv/video/$vidId"
-                                        tracks.add(
-                                            AudioTrackSource(
-                                                id = vidId,
-                                                name = tName,
-                                                streamUrl = epStream,
-                                                playerName = "Stravers"
-                                            )
-                                        )
-                                    }
-                                }
-                                if (tracks.isNotEmpty() && seen.add("$sNum-$epNum")) {
-                                    val epTitle = if (sNum > 1) "$epNum серия ($sNum сезон)" else "$epNum серия"
-                                    list.add(
-                                        Episode(
-                                            title = epTitle,
-                                            seasonNumber = sNum,
-                                            episodeNumber = epNum,
-                                            streamUrl = tracks.first().streamUrl,
-                                            audioTracks = tracks
-                                        )
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "Error parsing fileList JSON in balancer", e)
-            }
-        }
-
-        // 4. Kodik or Collaps format: "1": "https://...m3u8", "2": "https://...m3u8"
+        // 3. Kodik or Collaps format: "1": "https://...m3u8", "2": "https://...m3u8"
         if (list.isEmpty()) {
             val p3 = Pattern.compile(
                 """["'](\d+)["']\s*:\s*["'](https?:\/\/[^"'\s<>\\]+?\.m3u8[^"'\s<>\\]*)["']""",
@@ -498,29 +500,21 @@ object UnifiedWebVideoParser {
             }
         }
 
-        // Priority 2: Base64 / Encoded strings (Common in pirate balancers like Collaps / Alloha / CDNMovies / Voidboost)
+        // Priority 2: Base64 / Encoded strings (Common in pirate balancers like Collaps / Alloha / ShizaHD / Voidboost)
         val encodedPatterns = listOf(
-            Pattern.compile("""(?:["']file["']|file)\s*:\s*["'](#2[a-zA-Z0-9+/=]+|[a-zA-Z0-9+/=]{40,})["']"""),
-            Pattern.compile("""(?:["']file["']|file)\s*:\s*["'](#3[a-zA-Z0-9+/=]+|#0[a-zA-Z0-9+/=]+)["']"""),
+            Pattern.compile("""(?:["']file["']|file)\s*:\s*["'](#2[a-zA-Z0-9+/=_/-]+|[a-zA-Z0-9+/=]{40,})["']"""),
+            Pattern.compile("""(?:["']file["']|file)\s*:\s*["'](#3[a-zA-Z0-9+/=_/-]+|#0[a-zA-Z0-9+/=_/-]+)["']"""),
             Pattern.compile("""window\.atob\(["']([a-zA-Z0-9+/=]+)["']\)""")
         )
 
         for (encodedPattern in encodedPatterns) {
             val encodedMatcher = encodedPattern.matcher(html)
             if (encodedMatcher.find()) {
-                var encodedStr = encodedMatcher.group(1) ?: ""
-                if (encodedStr.startsWith("#2") || encodedStr.startsWith("#3") || encodedStr.startsWith("#0")) {
-                    encodedStr = encodedStr.substring(2)
+                val rawEncoded = encodedMatcher.group(1) ?: ""
+                val decodedStream = decodePlayerJsEncodedFile(rawEncoded, baseUrl)
+                if (decodedStream != null) {
+                    return decodedStream
                 }
-                try {
-                    val decoded = String(Base64.decode(encodedStr, Base64.DEFAULT))
-                    val decodedM3u8 = extractRegex(decoded, """(https?:\/\/[^"'\s<>]+\.m3u8[^"'\s<>]*)""")
-                        ?: extractRegex(decoded, """(https?:\/\/[^"'\s<>]+\.mp4[^"'\s<>]*)""")
-                        ?: extractRegex(decoded, """(//[^"'\s<>]+\.m3u8[^"'\s<>]*)""")
-                    if (decodedM3u8 != null) {
-                        return resolveUrl(baseUrl, decodedM3u8)
-                    }
-                } catch (_: Exception) {}
             }
         }
 
@@ -773,9 +767,9 @@ object UnifiedWebVideoParser {
             }
         }
 
-        // 3. Balancer embeds in script variables (e.g. data-player-url, iframe src in JS, voidboost, collaps, alloha, bazon, vibix, lumex, ladoni)
+        // 3. Balancer embeds in script variables (e.g. data-player-url, iframe src in JS, const embeds = {"1":"https:\/\/..."})
         val jsEmbedPattern = Pattern.compile(
-            """(?:src|url|link|player|balancer|iframe|embed)\s*[:=]\s*["'](https?:\/\/[^"'\s]+(?:embed|player|video|movie|ladoni|collaps|lumex|alloha|kodik|voidboost|bazon|vibix|ashdi|aniboom|lordfilm|kinogo|rezka|seasonvar|filmix|zetflix)[^"'\s]*)["']""",
+            """(?:src|url|link|player|balancer|iframe|embed|["']\d+["'])\s*[:=]\s*["'](https?:\\?/\\?/[^"'\s]+(?:embed|player|video|movie|ladoni|collaps|lumex|alloha|kodik|voidboost|bazon|vibix|ashdi|aniboom|lordfilm|kinogo|rezka|seasonvar|filmix|zetflix|shizahd|shortener|balancer|mediafilm|ortified|initem|variyt|namy|datavex|nextembed)[^"'\s]*)["']""",
             Pattern.CASE_INSENSITIVE
         )
         val jsEmbedMatcher = jsEmbedPattern.matcher(html)
@@ -788,24 +782,54 @@ object UnifiedWebVideoParser {
             }
         }
 
-        // Sort: High priority balancers first
-        return results.distinct().sortedByDescending { url ->
+        return prioritizePlayerUrls(results)
+    }
+
+    internal fun prioritizePlayerUrls(urls: List<String>): List<String> {
+        return urls.distinct().sortedByDescending { url ->
             val lower = url.lowercase()
             when {
-                lower.contains("ladoni") || lower.contains("collaps") || lower.contains("lumex") ||
-                        lower.contains("alloha") || lower.contains("kodik") || lower.contains("aniqit") ||
-                        lower.contains("voidboost") || lower.contains("aniboom") || lower.contains("ashdi") ||
-                        lower.contains("bazon") || lower.contains("vibix") || lower.contains("ok.ru") ||
-                        lower.contains("vk.com") || lower.contains("vkvideo.ru") -> 4
-                lower.contains("embed") || lower.contains("player") || lower.contains("video") -> 2
+                lower.contains("bd.shizahd") -> 7
+                lower.contains("shortener") || lower.contains("balancer-api") -> 6
+                lower.contains("nextembed") || lower.contains("datavex") || lower.contains("collaps") ||
+                        lower.contains("apicollaps") || lower.contains("svetacdn") ||
+                        lower.contains("ortified") || lower.contains("initem") ||
+                        lower.contains("variyt") || lower.contains("namy") -> 5
+                lower.contains("kodik") || lower.contains("aniqit") || lower.contains("aniboom") -> 5
+                lower.contains("ladoni") || lower.contains("lumex") || lower.contains("voidboost") ||
+                        lower.contains("ashdi") || lower.contains("bazon") || lower.contains("vibix") ||
+                        lower.contains("ok.ru") || lower.contains("vk.com") || lower.contains("vkvideo.ru") -> 4
+                lower.contains("alocdn") || lower.contains("alloha") || lower.contains("algonoew") ||
+                        lower.contains("stravers") -> 2
+                lower.contains("shizahd") -> 4
+                lower.contains("embed") || lower.contains("player") || lower.contains("video") -> 3
                 else -> 1
             }
         }
     }
 
-    private fun isTrailerOrAdFrame(src: String): Boolean {
+    internal fun detectBalancerName(url: String, fallback: String): String {
+        val lower = url.lowercase()
+        return when {
+            lower.contains("bd.shizahd") -> "ShizaHD"
+            lower.contains("shortener") || lower.contains("balancer-api") -> "Balancer"
+            lower.contains("alocdn") || lower.contains("algonoew") || lower.contains("alloha") || lower.contains("stravers") -> "Alloha"
+            lower.contains("nextembed") || lower.contains("datavex") || lower.contains("collaps") ||
+                    lower.contains("apicollaps") || lower.contains("ortified") || lower.contains("initem") ||
+                    lower.contains("variyt") || lower.contains("namy") -> "Collaps"
+            lower.contains("shizahd") || lower.contains("lumex") -> "Lumex"
+            lower.contains("kodik") || lower.contains("aniqit") -> "Kodik"
+            lower.contains("aniboom") -> "Aniboom"
+            lower.contains("cdnvideohub") -> "CdnVideoHub"
+            else -> fallback
+        }
+    }
+
+    internal fun isTrailerOrAdFrame(src: String): Boolean {
         val lower = src.lowercase()
-        return lower.contains("youtube.com") || lower.contains("youtu.be") || lower.contains("vimeo.com") ||
+        return lower.contains("youtube.com") || lower.contains("youtu.be") || lower.contains("youtube.html") ||
+                lower.contains("/t?token_movie=") || lower.contains("trailer") ||
+                lower.contains("vimeo.com") ||
                 lower.contains("google") || lower.contains("yandex") || lower.contains("banner") ||
                 lower.contains("counter") || lower.contains("adriver") || lower.contains("tbn") ||
                 lower.contains("top100") || lower.contains("analytics") || lower.contains("partner") ||
@@ -891,9 +915,206 @@ object UnifiedWebVideoParser {
     }
 
     private fun extractRegex(html: String, regex: String): String? {
-        val pattern = Pattern.compile(regex, Pattern.CASE_INSENSITIVE)
+        val pattern = Pattern.compile(regex, Pattern.CASE_INSENSITIVE or Pattern.DOTALL)
         val matcher = pattern.matcher(html)
         return if (matcher.find()) matcher.group(1) else null
+    }
+
+    private fun getOrigin(pageUrl: String): String {
+        return try {
+            val uri = URI(pageUrl)
+            "${uri.scheme}://${uri.host}"
+        } catch (_: Exception) {
+            "https://lordfilm.top"
+        }
+    }
+
+    internal data class PlayerRelaySlot(
+        val animeId: String,
+        val slot: String,
+        val title: String? = null
+    )
+
+    internal data class PlayerRelayResponse(
+        val kind: String,
+        val src: String? = null,
+        val titleId: String? = null,
+        val publisherId: String? = null,
+        val aggregator: String? = null
+    )
+
+    internal fun extractPlayerRelayRequests(html: String): List<PlayerRelaySlot> {
+        val animeId = extractRegex(html, """data-player-anime-id=["'](\d+)["']""") ?: return emptyList()
+        val slots = mutableListOf<PlayerRelaySlot>()
+        val seenSlots = mutableSetOf<String>()
+        val slotPattern = Pattern.compile("""<[^>]+data-player-slot=["'](\d+)["'][^>]*>""", Pattern.CASE_INSENSITIVE)
+        val m = slotPattern.matcher(html)
+        while (m.find()) {
+            val tag = m.group(0) ?: ""
+            val slot = m.group(1) ?: continue
+            if (seenSlots.add(slot)) {
+                val title = extractRegex(tag, """data-player-title=["']([^"']+)["']""")
+                slots.add(PlayerRelaySlot(animeId = animeId, slot = slot, title = title))
+            }
+        }
+        if (slots.isEmpty()) {
+            slots.add(PlayerRelaySlot(animeId, "0"))
+            slots.add(PlayerRelaySlot(animeId, "1"))
+        }
+        return slots
+    }
+
+    internal fun parsePlayerRelayJson(jsonStr: String): PlayerRelayResponse? {
+        return try {
+            val root = Json.parseToJsonElement(jsonStr).jsonObject
+            val status = root["status"]?.jsonPrimitive?.booleanOrNull ?: false
+            if (!status) return null
+            val data = root["data"]?.jsonObject ?: return null
+            val kind = data["kind"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return null
+            when (kind) {
+                "iframe" -> {
+                    val src = data["src"]?.jsonPrimitive?.contentOrNull?.replace("\\/", "/")?.trim() ?: ""
+                    if (src.isBlank()) null else PlayerRelayResponse(kind = "iframe", src = src)
+                }
+                "cvh" -> {
+                    val tId = data["titleId"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                        ?: data["id"]?.jsonPrimitive?.contentOrNull
+                    val pId = data["publisherId"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                        ?: data["pub"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                        ?: "1580"
+                    val aggr = data["aggregator"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: "kp"
+                    PlayerRelayResponse(kind = "cvh", titleId = tId, publisherId = pId, aggregator = aggr)
+                }
+                else -> null
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun fetchPlayerRelaySlot(origin: String, animeId: String, slot: String): PlayerRelayResponse? {
+        return try {
+            val url = "$origin/engine/ajax/controller.php?mod=player&id=$animeId&slot=$slot"
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", USER_AGENT)
+                .header("Accept", "application/json, text/javascript, */*; q=0.01")
+                .header("Referer", "$origin/engine/ajax/controller.php?mod=xfp")
+                .header("X-Requested-With", "XMLHttpRequest")
+                .get()
+                .build()
+            val resp = httpClient.newCall(req).execute()
+            if (!resp.isSuccessful) return null
+            parsePlayerRelayJson(resp.body.string())
+        } catch (e: Exception) {
+            Log.w(TAG, "fetchPlayerRelaySlot failed id=$animeId slot=$slot", e)
+            null
+        }
+    }
+
+    internal fun extractCollapsLokToken(html: String): String? {
+        return extractRegex(html, """\bvar\s+lok\s*=\s*1\s*,\s*[a-zA-Z0-9_]+\s*=\s*["']([a-zA-Z0-9_-]+)["']""")
+    }
+
+    internal fun appendCollapsLokToken(url: String, lokToken: String?): String {
+        if (lokToken.isNullOrBlank()) return url
+        val trimmed = url.trim()
+        if (trimmed.endsWith("&$lokToken") || trimmed.endsWith("?$lokToken") || trimmed.contains("&$lokToken&")) {
+            return trimmed
+        }
+        return if (trimmed.contains("?")) "$trimmed&$lokToken" else "$trimmed?$lokToken"
+    }
+
+    internal fun extractCollapsEpisodesFromHtml(html: String, baseUrl: String, lokToken: String?): List<Episode> {
+        val seasonsKeyIdx = html.indexOf("seasons:")
+        if (seasonsKeyIdx == -1) return emptyList()
+        val arrayStart = html.indexOf('[', seasonsKeyIdx)
+        if (arrayStart == -1) return emptyList()
+
+        // Extract balanced JSON array [...] handling strings & escapes
+        var depth = 0
+        var inString = false
+        var escaped = false
+        var arrayEnd = -1
+        for (i in arrayStart until html.length) {
+            val c = html[i]
+            if (escaped) {
+                escaped = false
+                continue
+            }
+            if (c == '\\' && inString) {
+                escaped = true
+                continue
+            }
+            if (c == '"') {
+                inString = !inString
+                continue
+            }
+            if (!inString) {
+                if (c == '[') depth++
+                else if (c == ']') {
+                    depth--
+                    if (depth == 0) {
+                        arrayEnd = i
+                        break
+                    }
+                }
+            }
+        }
+        if (arrayEnd == -1) return emptyList()
+
+        return try {
+            val seasonsJson = html.substring(arrayStart, arrayEnd + 1)
+            val seasonsArr = Json.parseToJsonElement(seasonsJson).jsonArray
+            val result = mutableListOf<Episode>()
+            val seen = mutableSetOf<String>()
+
+            for ((si, seasonEl) in seasonsArr.withIndex()) {
+                val seasonObj = runCatching { seasonEl.jsonObject }.getOrNull() ?: continue
+                val seasonNum = seasonObj["season"]?.jsonPrimitive?.intOrNull ?: (si + 1)
+                val episodesArr = runCatching { seasonObj["episodes"]?.jsonArray }.getOrNull() ?: continue
+                for ((ei, epEl) in episodesArr.withIndex()) {
+                    val epObj = runCatching { epEl.jsonObject }.getOrNull() ?: continue
+                    val rawHls = epObj["hls"]?.jsonPrimitive?.contentOrNull
+                        ?.replace("\\/", "/")?.replace("\\u0026", "&")?.trim() ?: ""
+                    if (rawHls.isBlank()) continue
+                    val epStream = appendCollapsLokToken(resolveUrl(baseUrl, rawHls), lokToken)
+                    val epNumStr = epObj["episode"]?.jsonPrimitive?.contentOrNull ?: ""
+                    val epNum = epNumStr.toIntOrNull() ?: (ei + 1)
+                    val key = "$seasonNum-$epNum"
+                    if (!seen.add(key)) continue
+
+                    val epLabel = if (seasonNum > 1) "$epNum серия ($seasonNum сезон)" else "$epNum серия"
+                    val audioNames = runCatching { epObj["audio"]?.jsonObject?.get("names")?.jsonArray }.getOrNull()
+                    val tracks = if (audioNames != null && audioNames.isNotEmpty()) {
+                        audioNames.mapIndexedNotNull { ai, nameEl ->
+                            val voiceName = nameEl.jsonPrimitive.contentOrNull?.takeIf { it.isNotBlank() } ?: return@mapIndexedNotNull null
+                            AudioTrackSource(
+                                id = "collaps_${seasonNum}_${epNum}_$ai",
+                                name = voiceName,
+                                streamUrl = epStream,
+                                playerName = "Collaps"
+                            )
+                        }
+                    } else {
+                        emptyList()
+                    }
+                    result.add(
+                        Episode(
+                            title = epLabel,
+                            seasonNumber = seasonNum,
+                            episodeNumber = epNum,
+                            streamUrl = epStream,
+                            audioTracks = tracks
+                        )
+                    )
+                }
+            }
+            result.sortedWith(compareBy({ it.seasonNumber }, { it.episodeNumber }))
+        } catch (e: Exception) {
+            Log.w(TAG, "Error parsing Collaps seasons JSON", e)
+            emptyList()
+        }
     }
 
     private fun cleanTitle(rawTitle: String): String {
@@ -940,12 +1161,32 @@ object UnifiedWebVideoParser {
             val pubId = extractRegex(playerTagMatch, """data-publisher-id=["']([^"']+)["']""") ?: "1580"
             val aggr = extractRegex(playerTagMatch, """data-aggregator=["']([^"']+)["']""") ?: "kp"
 
-            val origin = try {
-                val uri = URI(pageUrl)
-                "${uri.scheme}://${uri.host}"
-            } catch (_: Exception) {
-                "https://lordfilm.top"
-            }
+            resolveCdnVideoHubParams(
+                titleId = titleId,
+                pubId = pubId,
+                aggr = aggr,
+                pageUrl = pageUrl,
+                fallbackTitle = fallbackTitle,
+                fallbackThumbnail = fallbackThumbnail,
+                sourceName = sourceName
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "parseCdnVideoHub failed", e)
+            null
+        }
+    }
+
+    private suspend fun resolveCdnVideoHubParams(
+        titleId: String,
+        pubId: String,
+        aggr: String,
+        pageUrl: String,
+        fallbackTitle: String,
+        fallbackThumbnail: String?,
+        sourceName: String
+    ): ParsedVideo? = withContext(Dispatchers.IO) {
+        try {
+            val origin = getOrigin(pageUrl)
 
             val playlistUrl = "https://plapi.cdnvideohub.com/api/v1/player/sv/playlist?pub=$pubId&id=$titleId&aggr=$aggr"
             val playlistReq = Request.Builder()
@@ -961,15 +1202,14 @@ object UnifiedWebVideoParser {
             val playlistJsonStr = playlistResp.body.string()
 
             val titleName = extractRegex(playlistJsonStr, """"titleName"\s*:\s*"([^"]+)"""")?.let { unescapeHtml(it) } ?: fallbackTitle
-            
-            // Extract episodes list and audio tracks from CdnVideoHub
+
             val episodesList = mutableListOf<Episode>()
             val globalAudioTracks = mutableListOf<AudioTrackSource>()
+            val candidateVkIds = mutableListOf<String>()
             try {
-                val playlistJson = org.json.JSONObject(playlistJsonStr)
+                val playlistJson = JSONObject(playlistJsonStr)
                 val itemsArr = playlistJson.optJSONArray("items")
                 if (itemsArr != null && itemsArr.length() > 0) {
-                    val isSerial = playlistJson.optBoolean("isSerial", false)
                     val epMap = mutableMapOf<String, MutableList<AudioTrackSource>>()
                     val epDetails = mutableMapOf<String, Pair<Int, Int>>()
 
@@ -980,8 +1220,9 @@ object UnifiedWebVideoParser {
                         val vId = itemObj.optString("vkId")
                         val studio = itemObj.optString("voiceStudio").takeIf { it.isNotBlank() }
                             ?: itemObj.optString("voiceType").takeIf { it.isNotBlank() } ?: "Стандартная"
-                        
+
                         if (vId.isNotBlank()) {
+                            if (vId !in candidateVkIds) candidateVkIds.add(vId)
                             val epStream = "https://plapi.cdnvideohub.com/api/v1/player/sv/video/$vId"
                             val track = AudioTrackSource(
                                 id = vId,
@@ -1017,53 +1258,467 @@ object UnifiedWebVideoParser {
                 Log.w(TAG, "Error parsing CdnVideoHub episodes and audio tracks", e)
             }
 
-            val vkId = extractRegex(playlistJsonStr, """"vkId"\s*:\s*"([^"]+)"""")
-            if (vkId.isNullOrBlank()) return@withContext null
+            if (candidateVkIds.isEmpty()) {
+                extractRegex(playlistJsonStr, """"vkId"\s*:\s*"([^"]+)"""")?.let { candidateVkIds.add(it) }
+            }
+            if (candidateVkIds.isEmpty()) return@withContext null
 
-            val videoUrl = "https://plapi.cdnvideohub.com/api/v1/player/sv/video/$vkId"
-            val videoReq = Request.Builder()
-                .url(videoUrl)
-                .header("User-Agent", USER_AGENT)
-                .header("Accept", "application/json")
-                .header("Origin", origin)
-                .header("Referer", "$origin/")
-                .build()
+            var resolvedStream: String? = null
+            var resolvedThumb: String? = fallbackThumbnail
+            var resolvedDuration: Long? = null
 
-            val videoResp = httpClient.newCall(videoReq).execute()
-            if (!videoResp.isSuccessful) return@withContext null
-            val videoJsonStr = videoResp.body.string()
+            for (vkId in candidateVkIds.take(4)) {
+                val videoUrl = "https://plapi.cdnvideohub.com/api/v1/player/sv/video/$vkId"
+                val videoReq = Request.Builder()
+                    .url(videoUrl)
+                    .header("User-Agent", USER_AGENT)
+                    .header("Accept", "application/json")
+                    .header("Origin", origin)
+                    .header("Referer", "$origin/")
+                    .build()
 
-            val thumbUrl = extractRegex(videoJsonStr, """"thumbUrl"\s*:\s*"([^"]+)"""")?.replace("\\/", "/") ?: fallbackThumbnail
-            val duration = extractRegex(videoJsonStr, """"duration"\s*:\s*([0-9]+)""")?.toLongOrNull()
+                val videoResp = httpClient.newCall(videoReq).execute()
+                if (!videoResp.isSuccessful) continue
+                val videoJsonStr = videoResp.body.string()
 
-            val rawStreamUrl = extractRegex(videoJsonStr, """"hlsUrl"\s*:\s*"([^"]+)"""")?.takeIf { it.isNotBlank() }
-                ?: extractRegex(videoJsonStr, """"mpegFullHdUrl"\s*:\s*"([^"]+)"""")?.takeIf { it.isNotBlank() }
-                ?: extractRegex(videoJsonStr, """"mpegHighUrl"\s*:\s*"([^"]+)"""")?.takeIf { it.isNotBlank() }
-                ?: extractRegex(videoJsonStr, """"mpegMediumUrl"\s*:\s*"([^"]+)"""")?.takeIf { it.isNotBlank() }
-                ?: extractRegex(videoJsonStr, """"mpegLowUrl"\s*:\s*"([^"]+)"""")?.takeIf { it.isNotBlank() }
-                ?: return@withContext null
+                val rawStreamUrl = extractRegex(videoJsonStr, """"hlsUrl"\s*:\s*"([^"]+)"""")?.takeIf { it.isNotBlank() }
+                    ?: extractRegex(videoJsonStr, """"mpegFullHdUrl"\s*:\s*"([^"]+)"""")?.takeIf { it.isNotBlank() }
+                    ?: extractRegex(videoJsonStr, """"mpegHighUrl"\s*:\s*"([^"]+)"""")?.takeIf { it.isNotBlank() }
+                    ?: extractRegex(videoJsonStr, """"mpegMediumUrl"\s*:\s*"([^"]+)"""")?.takeIf { it.isNotBlank() }
+                    ?: extractRegex(videoJsonStr, """"mpegLowUrl"\s*:\s*"([^"]+)"""")?.takeIf { it.isNotBlank() }
+                    ?: continue
 
-            val streamUrl = rawStreamUrl.replace("\\/", "/").replace("\\u0026", "&")
+                resolvedStream = rawStreamUrl.replace("\\/", "/").replace("\\u0026", "&")
+                resolvedThumb = extractRegex(videoJsonStr, """"thumbUrl"\s*:\s*"([^"]+)"""")?.replace("\\/", "/") ?: fallbackThumbnail
+                resolvedDuration = extractRegex(videoJsonStr, """"duration"\s*:\s*([0-9]+)""")?.toLongOrNull()
+                break
+            }
+
+            val streamUrl = resolvedStream ?: return@withContext null
 
             ParsedVideo(
                 videoUrl = pageUrl,
                 streamUrl = streamUrl,
                 title = titleName,
-                thumbnailUrl = thumbUrl,
+                thumbnailUrl = resolvedThumb,
                 authorName = sourceName,
-                durationSeconds = if (duration != null && duration > 0) duration else null,
+                durationSeconds = if (resolvedDuration != null && resolvedDuration > 0) resolvedDuration else null,
                 headers = mapOf(
                     "User-Agent" to USER_AGENT,
-                    "Referer" to "https://player.cdnvideohub.com/",
-                    "Origin" to "https://player.cdnvideohub.com"
+                    "Referer" to "$origin/",
+                    "Origin" to origin
                 ),
                 sourceName = sourceName,
                 episodes = episodesList.sortedWith(compareBy({ it.seasonNumber }, { it.episodeNumber })),
                 audioTracks = globalAudioTracks
             )
         } catch (e: Exception) {
-            println("parseCdnVideoHub EXCEPTION: ${e.javaClass.name}: ${e.message}")
-            e.printStackTrace()
+            Log.w(TAG, "resolveCdnVideoHubParams exception", e)
+            null
+        }
+    }
+
+    internal fun decodePlayerJsEncodedFile(rawEncoded: String, baseUrl: String): String? {
+        var encoded = rawEncoded.trim()
+        if (encoded.isEmpty()) return null
+        if (encoded.startsWith("#2") || encoded.startsWith("#3") || encoded.startsWith("#0")) {
+            encoded = encoded.substring(2)
+        }
+        // Strip ShizaHD/PlayerJS salt tokens inserted inside base64 payload (e.g. /shiza/YWY1UEZR or /s/shiza/XXXXXXXX)
+        val cleaned = encoded
+            .replace(Regex("""/(?:s/)?shiza/[A-Za-z0-9]{8}"""), "")
+            .replace(Regex("""\s+"""), "")
+
+        val candidates = listOf(
+            cleaned,
+            cleaned.replace(Regex("""//[^/]{4,16}"""), "")
+        ).distinct()
+
+        for (candidate in candidates) {
+            try {
+                val padded = when (candidate.length % 4) {
+                    2 -> "$candidate=="
+                    3 -> "$candidate="
+                    else -> candidate
+                }
+                val bytes = try {
+                    Base64.getDecoder().decode(padded)
+                } catch (_: IllegalArgumentException) {
+                    Base64.getMimeDecoder().decode(padded)
+                }
+                val decoded = String(bytes, Charsets.UTF_8)
+                val picked = pickBestPlayerJsStream(decoded, baseUrl)
+                if (picked != null) return picked
+            } catch (_: Exception) {
+                // try next candidate
+            }
+        }
+        return null
+    }
+
+    internal fun pickBestPlayerJsStream(decoded: String, baseUrl: String): String? {
+        if (decoded.isBlank()) return null
+        val qualityMatcher = Pattern.compile("""\[([^\]]+)\]((?:https?:)?//[^,\s"'<>]+)""", Pattern.CASE_INSENSITIVE).matcher(decoded)
+        val variants = mutableListOf<Pair<String, String>>()
+        while (qualityMatcher.find()) {
+            val label = qualityMatcher.group(1)?.trim() ?: ""
+            val url = qualityMatcher.group(2)?.trim() ?: continue
+            variants.add(label to resolveUrl(baseUrl, url))
+        }
+        if (variants.isNotEmpty()) {
+            // Prefer [Auto] adaptive master m3u8 first, then highest numeric quality
+            val autoVariant = variants.firstOrNull { (label, url) ->
+                label.equals("Auto", ignoreCase = true) && url.contains(".m3u8", ignoreCase = true)
+            }
+            if (autoVariant != null) return autoVariant.second
+
+            val priorityLabels = listOf("2160p", "4k", "1440p", "1080p", "720p", "480p", "360p")
+            for (pref in priorityLabels) {
+                val found = variants.firstOrNull { it.first.equals(pref, ignoreCase = true) }
+                if (found != null) return found.second
+            }
+            return variants.first().second
+        }
+
+        val direct = extractRegex(decoded, """(https?:\/\/[^"'\s<>]+\.m3u8[^"'\s<>]*)""")
+            ?: extractRegex(decoded, """(https?:\/\/[^"'\s<>]+\.mp4[^"'\s<>]*)""")
+            ?: extractRegex(decoded, """(//[^"'\s<>]+\.m3u8[^"'\s<>]*)""")
+        return direct?.let { resolveUrl(baseUrl, it) }
+    }
+
+    private fun parseShizaHdPlayer(
+        html: String,
+        iframeUrl: String,
+        referrerUrl: String,
+        fallbackTitle: String,
+        fallbackThumbnail: String?,
+        sourceName: String
+    ): ParsedVideo? {
+        return try {
+            val fileValue = extractRegex(html, """file\s*:\s*["']([^"']+)["']""") ?: return null
+            if (fileValue.startsWith("#")) {
+                val streamUrl = decodePlayerJsEncodedFile(fileValue, iframeUrl) ?: return null
+                return ParsedVideo(
+                    videoUrl = referrerUrl,
+                    streamUrl = streamUrl,
+                    title = fallbackTitle,
+                    thumbnailUrl = fallbackThumbnail,
+                    authorName = sourceName,
+                    headers = buildHeaders(iframeUrl),
+                    sourceName = sourceName
+                )
+            }
+
+            val listUrl = resolveUrl(iframeUrl, fileValue)
+            val req = Request.Builder()
+                .url(listUrl)
+                .header("User-Agent", USER_AGENT)
+                .header("Referer", iframeUrl)
+                .header("Accept", "*/*")
+                .build()
+            val resp = httpClient.newCall(req).execute()
+            if (!resp.isSuccessful) return null
+            val body = resp.body.string().trim()
+            if (body.isBlank()) return null
+
+            if (body.startsWith("#")) {
+                val streamUrl = decodePlayerJsEncodedFile(body, iframeUrl) ?: return null
+                return ParsedVideo(
+                    videoUrl = referrerUrl,
+                    streamUrl = streamUrl,
+                    title = fallbackTitle,
+                    thumbnailUrl = fallbackThumbnail,
+                    authorName = sourceName,
+                    headers = buildHeaders(iframeUrl),
+                    sourceName = sourceName
+                )
+            }
+
+            val episodes = mutableListOf<Episode>()
+            val topAudioTracks = mutableListOf<AudioTrackSource>()
+            parseShizaHdPlaylist(body, iframeUrl, sourceName, episodes, topAudioTracks)
+
+            val sortedEpisodes = episodes.sortedWith(compareBy({ it.seasonNumber }, { it.episodeNumber }))
+            val primaryStream = sortedEpisodes.firstOrNull()?.streamUrl
+                ?: topAudioTracks.firstOrNull()?.streamUrl
+                ?: return null
+
+            val resolvedTitle = extractRegex(html, """title\s*:\s*["']([^"']+)["']""")
+                ?.takeIf { it.isNotBlank() && fallbackTitle == "Онлайн видео" }
+                ?: fallbackTitle
+
+            ParsedVideo(
+                videoUrl = referrerUrl,
+                streamUrl = primaryStream,
+                title = resolvedTitle,
+                thumbnailUrl = fallbackThumbnail,
+                authorName = sourceName,
+                headers = buildHeaders(iframeUrl),
+                sourceName = sourceName,
+                episodes = sortedEpisodes,
+                audioTracks = sortedEpisodes.firstOrNull()?.audioTracks?.takeIf { it.isNotEmpty() } ?: topAudioTracks
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "parseShizaHdPlayer failed for $iframeUrl", e)
+            null
+        }
+    }
+
+    internal fun parseShizaHdPlaylist(
+        jsonBody: String,
+        baseUrl: String,
+        sourceName: String,
+        outEpisodes: MutableList<Episode>,
+        outTopAudioTracks: MutableList<AudioTrackSource>
+    ) {
+        val rootArr = Json.parseToJsonElement(jsonBody).jsonArray
+        val seenEpKeys = mutableSetOf<String>()
+
+        fun extractVoices(arr: kotlinx.serialization.json.JsonArray, prefixId: String): List<AudioTrackSource> {
+            val voices = mutableListOf<AudioTrackSource>()
+            arr.forEachIndexed { idx, el ->
+                val obj = runCatching { el.jsonObject }.getOrNull() ?: return@forEachIndexed
+                val rawFile = obj["file"]?.jsonPrimitive?.contentOrNull?.trim() ?: return@forEachIndexed
+                val decoded = if (rawFile.startsWith("#")) {
+                    decodePlayerJsEncodedFile(rawFile, baseUrl)
+                } else {
+                    resolveUrl(baseUrl, rawFile)
+                } ?: return@forEachIndexed
+                val voiceTitle = obj["title"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
+                    ?: "Озвучка ${idx + 1}"
+                val id = obj["id"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: "${prefixId}_$idx"
+                voices.add(
+                    AudioTrackSource(
+                        id = id,
+                        name = voiceTitle,
+                        streamUrl = decoded,
+                        playerName = sourceName
+                    )
+                )
+            }
+            return voices
+        }
+
+        fun extractEpisodesFromArr(arr: kotlinx.serialization.json.JsonArray, seasonNum: Int) {
+            arr.forEachIndexed { eIdx, epEl ->
+                val epObj = runCatching { epEl.jsonObject }.getOrNull() ?: return@forEachIndexed
+                val epTitleRaw = epObj["title"]?.jsonPrimitive?.contentOrNull?.trim() ?: ""
+                val epNum = Regex("""\d+""").find(epTitleRaw)?.value?.toIntOrNull() ?: (eIdx + 1)
+                val folder = runCatching { epObj["folder"]?.jsonArray }.getOrNull()
+                if (folder != null && folder.isNotEmpty()) {
+                    val voices = extractVoices(folder, "shz_${seasonNum}_${epNum}")
+                    if (voices.isNotEmpty() && seenEpKeys.add("$seasonNum-$epNum")) {
+                        val label = if (seasonNum > 1) "$epNum серия ($seasonNum сезон)" else "$epNum серия"
+                        outEpisodes.add(
+                            Episode(
+                                title = label,
+                                seasonNumber = seasonNum,
+                                episodeNumber = epNum,
+                                streamUrl = voices.first().streamUrl,
+                                audioTracks = voices
+                            )
+                        )
+                    }
+                } else {
+                    val rawFile = epObj["file"]?.jsonPrimitive?.contentOrNull?.trim()
+                    if (!rawFile.isNullOrBlank()) {
+                        val decoded = if (rawFile.startsWith("#")) {
+                            decodePlayerJsEncodedFile(rawFile, baseUrl)
+                        } else {
+                            resolveUrl(baseUrl, rawFile)
+                        }
+                        if (decoded != null && seenEpKeys.add("$seasonNum-$epNum")) {
+                            val label = if (seasonNum > 1) "$epNum серия ($seasonNum сезон)" else (epTitleRaw.ifBlank { "$epNum серия" })
+                            outEpisodes.add(
+                                Episode(
+                                    title = label,
+                                    seasonNumber = seasonNum,
+                                    episodeNumber = epNum,
+                                    streamUrl = decoded
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (rootArr.isEmpty()) return
+        val firstObj = runCatching { rootArr[0].jsonObject }.getOrNull() ?: return
+        val firstFolder = runCatching { firstObj["folder"]?.jsonArray }.getOrNull()
+        if (firstFolder == null) {
+            // Movie: flat list of voiceovers
+            outTopAudioTracks.addAll(extractVoices(rootArr, "shz_m"))
+            return
+        }
+
+        val firstNested = firstFolder.firstOrNull()?.let { runCatching { it.jsonObject["folder"]?.jsonArray }.getOrNull() }
+        if (firstNested != null) {
+            // Multi-season serial: Season -> Episode -> Voiceover
+            rootArr.forEachIndexed { sIdx, sEl ->
+                val sObj = runCatching { sEl.jsonObject }.getOrNull() ?: return@forEachIndexed
+                val sTitle = sObj["title"]?.jsonPrimitive?.contentOrNull ?: ""
+                val seasonNum = Regex("""\d+""").find(sTitle)?.value?.toIntOrNull() ?: (sIdx + 1)
+                val epsArr = runCatching { sObj["folder"]?.jsonArray }.getOrNull() ?: return@forEachIndexed
+                extractEpisodesFromArr(epsArr, seasonNum)
+            }
+        } else {
+            // Single-season serial: Episode -> Voiceover
+            extractEpisodesFromArr(rootArr, 1)
+        }
+    }
+
+    private fun parseBalancerApiPlayer(
+        html: String,
+        iframeUrl: String,
+        referrerUrl: String,
+        fallbackTitle: String,
+        fallbackThumbnail: String?,
+        sourceName: String
+    ): ParsedVideo? {
+        return try {
+            val envBaseUrl = extractRegex(html, """window\.ENV_BASE_URL\s*=\s*['"]([^'"]+)['"]""")?.trimEnd('/') ?: return null
+            val dleToken = extractRegex(html, """['"]DLE-API-TOKEN['"]\s*:\s*['"]([^'"]+)['"]""") ?: return null
+            val requestId = extractRegex(html, """['"]Iframe-Request-Id['"]\s*:\s*['"]([^'"]+)['"]""")
+            val movieId = extractRegex(iframeUrl, """[?&]movie_id=(\d+)""")
+                ?: extractRegex(html, """window\.MOVIE_ID\s*=\s*(\d+)""")
+                ?: return null
+
+            val origin = getOrigin(iframeUrl)
+            val apiUrl = "$envBaseUrl/catalog-api/episodes?content-id=$movieId"
+            val reqBuilder = Request.Builder()
+                .url(apiUrl)
+                .header("User-Agent", USER_AGENT)
+                .header("Accept", "application/json")
+                .header("Referer", "$origin/")
+                .header("DLE-API-TOKEN", dleToken)
+            if (!requestId.isNullOrBlank()) {
+                reqBuilder.header("Iframe-Request-Id", requestId)
+            }
+
+            val resp = httpClient.newCall(reqBuilder.build()).execute()
+            if (!resp.isSuccessful) return null
+            val jsonStr = resp.body.string()
+            val episodesArr = Json.parseToJsonElement(jsonStr).jsonArray
+            if (episodesArr.isEmpty()) return null
+
+            val playbackHeaders = buildHeaders(iframeUrl)
+            val parsedEpisodes = mutableListOf<Episode>()
+            val movieTracks = mutableListOf<AudioTrackSource>()
+
+            val isMovie = episodesArr.size == 1 && (runCatching {
+                episodesArr[0].jsonObject["order"]?.jsonPrimitive?.intOrNull
+            }.getOrNull() ?: 1) == 0
+
+            for ((idx, epEl) in episodesArr.withIndex()) {
+                val epObj = runCatching { epEl.jsonObject }.getOrNull() ?: continue
+                val seasonNum = (runCatching { epObj["season"]?.jsonObject?.get("order")?.jsonPrimitive?.intOrNull }.getOrNull() ?: 1).coerceAtLeast(1)
+                val epNum = (epObj["order"]?.jsonPrimitive?.intOrNull ?: (idx + 1)).coerceAtLeast(1)
+                val variantsArr = runCatching { epObj["episodeVariants"]?.jsonArray }.getOrNull() ?: continue
+
+                val tracks = mutableListOf<AudioTrackSource>()
+                for ((vIdx, vEl) in variantsArr.withIndex()) {
+                    val vObj = runCatching { vEl.jsonObject }.getOrNull() ?: continue
+                    val filepath = vObj["filepath"]?.jsonPrimitive?.contentOrNull?.replace("\\/", "/")?.trim() ?: continue
+                    if (filepath.isBlank()) continue
+                    val vId = vObj["id"]?.jsonPrimitive?.contentOrNull ?: "${seasonNum}_${epNum}_$vIdx"
+                    val vTitle = vObj["title"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() } ?: "Озвучка ${vIdx + 1}"
+                    tracks.add(
+                        AudioTrackSource(
+                            id = vId,
+                            name = vTitle,
+                            streamUrl = filepath,
+                            playerName = sourceName
+                        )
+                    )
+                }
+
+                if (tracks.isEmpty()) continue
+                if (isMovie) {
+                    movieTracks.addAll(tracks)
+                } else {
+                    val label = if (seasonNum > 1) "$epNum серия ($seasonNum сезон)" else "$epNum серия"
+                    parsedEpisodes.add(
+                        Episode(
+                            title = label,
+                            seasonNumber = seasonNum,
+                            episodeNumber = epNum,
+                            streamUrl = tracks.first().streamUrl,
+                            audioTracks = tracks
+                        )
+                    )
+                }
+            }
+
+            val sortedEpisodes = parsedEpisodes.sortedWith(compareBy({ it.seasonNumber }, { it.episodeNumber }))
+            val rawFirstStream = sortedEpisodes.firstOrNull()?.streamUrl
+                ?: movieTracks.firstOrNull()?.streamUrl
+                ?: return null
+
+            val resolvedFirstStream = if (rawFirstStream.contains("parsed.json", ignoreCase = true)) {
+                resolveBalancerParsedJson(rawFirstStream, iframeUrl) ?: return null
+            } else {
+                rawFirstStream
+            }
+
+            // Replace first episode/track URL if it was parsed.json so initial playback & UI match
+            val finalEpisodes = if (sortedEpisodes.isNotEmpty() && rawFirstStream != resolvedFirstStream) {
+                sortedEpisodes.mapIndexed { i, ep ->
+                    if (i == 0) {
+                        val updatedTracks = ep.audioTracks.mapIndexed { ti, tr ->
+                            if (ti == 0) tr.copy(streamUrl = resolvedFirstStream) else tr
+                        }
+                        ep.copy(streamUrl = resolvedFirstStream, audioTracks = updatedTracks)
+                    } else ep
+                }
+            } else sortedEpisodes
+
+            val finalMovieTracks = if (movieTracks.isNotEmpty() && rawFirstStream != resolvedFirstStream) {
+                movieTracks.mapIndexed { ti, tr ->
+                    if (ti == 0) tr.copy(streamUrl = resolvedFirstStream) else tr
+                }
+            } else movieTracks
+
+            ParsedVideo(
+                videoUrl = referrerUrl,
+                streamUrl = resolvedFirstStream,
+                title = fallbackTitle,
+                thumbnailUrl = fallbackThumbnail,
+                authorName = sourceName,
+                headers = playbackHeaders,
+                sourceName = sourceName,
+                episodes = finalEpisodes,
+                audioTracks = finalEpisodes.firstOrNull()?.audioTracks?.takeIf { it.isNotEmpty() } ?: finalMovieTracks
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "parseBalancerApiPlayer failed for $iframeUrl", e)
+            null
+        }
+    }
+
+    internal fun resolveBalancerParsedJson(parsedJsonUrl: String, referrerUrl: String): String? {
+        return try {
+            val req = Request.Builder()
+                .url(parsedJsonUrl)
+                .header("User-Agent", USER_AGENT)
+                .header("Referer", referrerUrl)
+                .header("Accept", "application/json")
+                .build()
+            val resp = httpClient.newCall(req).execute()
+            if (!resp.isSuccessful) return null
+            val body = resp.body.string()
+            val root = Json.parseToJsonElement(body).jsonObject
+            val sources = root["sources"]?.jsonArray ?: return null
+            if (sources.isEmpty()) return null
+            val firstSource = sources[0].jsonObject
+            val grouped = firstSource["link"]?.jsonPrimitive?.contentOrNull?.replace("\\/", "/")?.trim()
+            if (!grouped.isNullOrBlank()) return grouped
+            val linksArr = firstSource["links"]?.jsonArray ?: return null
+            val best = linksArr.maxByOrNull {
+                it.jsonObject["quality"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 0
+            }
+            best?.jsonObject?.get("src")?.jsonPrimitive?.contentOrNull?.replace("\\/", "/")?.trim()
+        } catch (_: Exception) {
             null
         }
     }

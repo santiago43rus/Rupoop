@@ -21,9 +21,11 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
@@ -52,6 +54,26 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.roundToInt
 import kotlin.math.abs
+
+internal fun computeFillScale(width: Float, height: Float, videoAspectRatio: Float): Float {
+    if (width <= 0f || height <= 0f || videoAspectRatio <= 0f) return 1f
+    val containerAspect = width / height
+    return if (videoAspectRatio > containerAspect) {
+        videoAspectRatio / containerAspect
+    } else {
+        containerAspect / videoAspectRatio
+    }
+}
+
+internal fun computeIsZoomedPastBorderless(
+    zoomScale: Float,
+    width: Float,
+    height: Float,
+    videoAspectRatio: Float
+): Boolean {
+    val fillScale = computeFillScale(width, height, videoAspectRatio)
+    return zoomScale > fillScale * 1.03f
+}
 
 @UnstableApi
 @ExperimentalMaterial3Api
@@ -306,25 +328,41 @@ fun CustomVideoPlayer(
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     val shouldFillMax = (isFullscreen && (isLandscape || isTablet)) || (isLandscape && !isTablet && !isTransitioning)
 
+    var playerSize by remember { mutableStateOf(IntSize.Zero) }
+    var isBorderlessSnapped by remember { mutableStateOf(false) }
+
     LaunchedEffect(shouldFillMax) {
         if (!shouldFillMax) {
+            isBorderlessSnapped = false
             zoomScale = 1f
             zoomOffsetX = 0f
             zoomOffsetY = 0f
         }
     }
 
-    val isZoomed = remember(zoomScale, videoAspectRatio, shouldFillMax, configuration.screenWidthDp, configuration.screenHeightDp) {
-        val containerAspect = if (shouldFillMax) {
-            val w = configuration.screenWidthDp.toFloat()
-            val h = configuration.screenHeightDp.toFloat()
-            if (h > 0f) w / h else 16f / 9f
-        } else {
-            16f / 9f
+    LaunchedEffect(isBorderlessSnapped, playerSize, videoAspectRatio, shouldFillMax) {
+        if (isBorderlessSnapped && shouldFillMax && playerSize.width > 0 && playerSize.height > 0) {
+            zoomScale = computeFillScale(playerSize.width.toFloat(), playerSize.height.toFloat(), videoAspectRatio)
+            zoomOffsetX = 0f
+            zoomOffsetY = 0f
         }
-        val fillScale = if (videoAspectRatio > containerAspect) videoAspectRatio / containerAspect else containerAspect / videoAspectRatio
-        zoomScale > fillScale * 1.03f
     }
+
+    val isZoomed = remember(zoomScale, videoAspectRatio, shouldFillMax, playerSize, configuration.screenWidthDp, configuration.screenHeightDp) {
+        if (playerSize.width > 0 && playerSize.height > 0) {
+            computeIsZoomedPastBorderless(
+                zoomScale = zoomScale,
+                width = playerSize.width.toFloat(),
+                height = playerSize.height.toFloat(),
+                videoAspectRatio = videoAspectRatio
+            )
+        } else {
+            val w = if (shouldFillMax) configuration.screenWidthDp.toFloat() else 16f
+            val h = if (shouldFillMax) configuration.screenHeightDp.toFloat() else 9f
+            computeIsZoomedPastBorderless(zoomScale, w, h, videoAspectRatio)
+        }
+    }
+    val currentIsZoomed by rememberUpdatedState(isZoomed)
     LaunchedEffect(isZoomed) {
         onZoomedChange(isZoomed)
     }
@@ -333,6 +371,7 @@ fun CustomVideoPlayer(
         modifier = Modifier
             .fillMaxWidth()
             .then(if (shouldFillMax) Modifier.fillMaxSize() else Modifier.aspectRatio(16 / 9f))
+            .onSizeChanged { playerSize = it }
             .offset { IntOffset(swipeOffsetX.roundToInt(), swipeOffsetY.roundToInt()) }
             .graphicsLayer {
                 scaleX = swipeScale
@@ -370,6 +409,7 @@ fun CustomVideoPlayer(
                     var hasBrokenFreeFromFillScale = false
                     var prevSinglePos = down.position
                     var totalDragDistance = 0f
+                    val touchSlop = viewConfiguration.touchSlop
 
                     while (true) {
                         val event = awaitPointerEvent()
@@ -385,15 +425,13 @@ fun CustomVideoPlayer(
                             if (!isPinching) {
                                 isPinching = true
                                 basePinchScale = zoomScale
-                                val containerAspect = size.width.toFloat() / size.height.toFloat()
-                                val fillScale = if (videoAspectRatio > containerAspect) videoAspectRatio / containerAspect else containerAspect / videoAspectRatio
+                                val fillScale = computeFillScale(size.width.toFloat(), size.height.toFloat(), videoAspectRatio)
                                 hasBrokenFreeFromFillScale = basePinchScale >= fillScale * 0.98f
                             } else if (prevDistance > 0f) {
                                 val zoomDelta = distance / prevDistance
                                 val panDelta = center - prevCenter
 
-                                val containerAspect = size.width.toFloat() / size.height.toFloat()
-                                val fillScale = if (videoAspectRatio > containerAspect) videoAspectRatio / containerAspect else containerAspect / videoAspectRatio
+                                val fillScale = computeFillScale(size.width.toFloat(), size.height.toFloat(), videoAspectRatio)
                                 val hasBars = abs(fillScale - 1f) > 0.03f
                                 val maxScale = (fillScale * 8f).coerceAtLeast(8f)
                                 val rawScale = (zoomScale * zoomDelta).coerceIn(1f, maxScale)
@@ -417,6 +455,7 @@ fun CustomVideoPlayer(
                                 }
 
                                 zoomScale = newScale
+                                isBorderlessSnapped = false
                                 val maxOffsetX = (size.width * (newScale - 1f) / 2f).coerceAtLeast(0f)
                                 val maxOffsetY = (size.height * (newScale - 1f) / 2f).coerceAtLeast(0f)
                                 zoomOffsetX = (zoomOffsetX + panDelta.x).coerceIn(-maxOffsetX, maxOffsetX)
@@ -438,11 +477,7 @@ fun CustomVideoPlayer(
                             prevSinglePos = pressed[0].position
                         } else if (pressed.size == 1) {
                             if (!wasTwoFingerGesture) {
-                                val containerAspect = size.width.toFloat() / size.height.toFloat()
-                                val fillScale = if (videoAspectRatio > containerAspect) videoAspectRatio / containerAspect else containerAspect / videoAspectRatio
-                                val isCurrentlyZoomed = zoomScale > fillScale * 1.03f
-
-                                if (isCurrentlyZoomed) {
+                                if (currentIsZoomed) {
                                     val change = pressed[0]
                                     val dragDelta = change.position - prevSinglePos
                                     totalDragDistance += dragDelta.getDistance()
@@ -470,11 +505,9 @@ fun CustomVideoPlayer(
                         if (pressed.isEmpty()) break
                     }
 
-                    val containerAspect = size.width.toFloat() / size.height.toFloat()
-                    val fillScale = if (videoAspectRatio > containerAspect) videoAspectRatio / containerAspect else containerAspect / videoAspectRatio
-                    val isCurrentlyZoomed = zoomScale > fillScale * 1.03f
+                    val fillScale = computeFillScale(size.width.toFloat(), size.height.toFloat(), videoAspectRatio)
 
-                    if (!wasTwoFingerGesture && isCurrentlyZoomed && totalDragDistance < 15f) {
+                    if (!wasTwoFingerGesture && currentIsZoomed && totalDragDistance < touchSlop) {
                         showControls = !showControls
                     }
 
@@ -489,6 +522,7 @@ fun CustomVideoPlayer(
                             else -> null
                         }
                         if (snapTarget != null && abs(zoomScale - snapTarget) > 0.001f) {
+                            isBorderlessSnapped = (snapTarget != 1f)
                             val startScale = zoomScale
                             val startOffsetX = zoomOffsetX
                             val startOffsetY = zoomOffsetY
@@ -504,7 +538,11 @@ fun CustomVideoPlayer(
                                 }
                             }
                             showZoomToastMessage = if (snapTarget == 1f) null else "Без полей"
+                        } else if (snapTarget != null) {
+                            isBorderlessSnapped = (snapTarget != 1f)
+                            showZoomToastMessage = if (snapTarget == 1f) null else "Без полей"
                         } else if (zoomScale > fillScale * 1.03f) {
+                            isBorderlessSnapped = false
                             val percent = ((zoomScale / fillScale) * 100).toInt()
                             showZoomToastMessage = "$percent%"
                         }

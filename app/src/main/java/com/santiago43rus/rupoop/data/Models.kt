@@ -56,7 +56,33 @@ data class Author(
 data class Playlist(
     val id: String,
     val name: String,
-    val videos: List<SearchResult> = emptyList()
+    val videos: List<SearchResult> = emptyList(),
+    val sourceUrl: String? = null,
+    val orderUpdatedAt: Long = 0L
+)
+
+@Serializable
+data class ChannelPlaylist(
+    val id: Long,
+    val title: String,
+    @SerialName("videos_count") val videosCount: Int = 0,
+    @SerialName("thumbnail_url") val thumbnailUrl: String? = null,
+    @SerialName("created_ts") val createdTs: String? = null,
+    @SerialName("last_modified_ts") val lastModifiedTs: String? = null,
+    @SerialName("is_hidden") val isHidden: Boolean = false,
+    val author: Author? = null
+)
+
+@Serializable
+data class ChannelPlaylistsResponse(
+    @SerialName("has_next") val hasNext: Boolean = false,
+    val results: List<ChannelPlaylist> = emptyList()
+)
+
+@Serializable
+data class PlaylistVideosResponse(
+    @SerialName("has_next") val hasNext: Boolean = false,
+    val results: List<SearchResult> = emptyList()
 )
 
 @Serializable

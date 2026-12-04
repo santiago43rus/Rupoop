@@ -144,15 +144,35 @@ object RegistryMerge {
             .filter { alive("pl|$it") }
             .map { name ->
                 val parts = allPlaylists.filter { it.name == name }
+                val mergedVideos = union(
+                    "plv|$name|",
+                    a.playlists.filter { it.name == name }.flatMap { it.videos },
+                    b.playlists.filter { it.name == name }.flatMap { it.videos },
+                    { it.videoUrl }, added, ::alive
+                )
+                val maxOrderAt = parts.maxOf { it.orderUpdatedAt }
+                val orderedVideos = if (maxOrderAt > 0L) {
+                    val winner = parts.filter { it.orderUpdatedAt == maxOrderAt }
+                        .maxWithOrNull(compareBy<Playlist>({ it.videos.size }, { it.videos.joinToString("|") { v -> v.videoUrl } }))
+                    if (winner != null) {
+                        val byUrl = mergedVideos.associateBy { it.videoUrl }
+                        val inWinnerOrder = winner.videos.mapNotNull { byUrl[it.videoUrl] }
+                        val inWinnerUrls = inWinnerOrder.map { it.videoUrl }.toSet()
+                        val remaining = mergedVideos.filterNot { it.videoUrl in inWinnerUrls }
+                        inWinnerOrder + remaining
+                    } else {
+                        mergedVideos
+                    }
+                } else {
+                    mergedVideos
+                }
+                val sourceUrl = parts.mapNotNull { it.sourceUrl }.maxOrNull()
                 Playlist(
                     id = parts.minOf { it.id },
                     name = name,
-                    videos = union(
-                        "plv|$name|",
-                        a.playlists.filter { it.name == name }.flatMap { it.videos },
-                        b.playlists.filter { it.name == name }.flatMap { it.videos },
-                        { it.videoUrl }, added, ::alive
-                    )
+                    videos = orderedVideos,
+                    sourceUrl = sourceUrl,
+                    orderUpdatedAt = maxOrderAt
                 )
             }
             .sortedWith(compareBy<Playlist>({ added["pl|" + it.name] ?: 0L }, { it.name }))

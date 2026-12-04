@@ -73,6 +73,7 @@ class PlaybackController(
     var currentEpisodeIndex by mutableStateOf(0)
     var availableAudioTracks by mutableStateOf<List<com.santiago43rus.rupoop.parser.AudioTrackSource>>(emptyList())
     var selectedAudioTrackId by mutableStateOf<String?>(null)
+    private var currentVideoHeaders: Map<String, String> = emptyMap()
 
     // ── Старт звука и таймера только после первого кадра ──
     // На слабом ТВ декодер и видеоповерхность поднимаются дольше, чем аудио,
@@ -225,6 +226,7 @@ class PlaybackController(
         currentVideo = video
         currentEpisodes = emptyList()
         currentEpisodeIndex = 0
+        currentVideoHeaders = emptyMap()
 
         val rawUrl = video.videoUrl
         val isExternalUrl = UniversalVideoParser.isHttpUrl(rawUrl) && !UniversalVideoParser.isRutubeUrl(rawUrl)
@@ -256,6 +258,7 @@ class PlaybackController(
                     if (parsed != null && parsed.streamUrl.isNotBlank()) {
                         currentEpisodes = parsed.episodes
                         currentEpisodeIndex = 0
+                        currentVideoHeaders = parsed.headers
                         val initialTracks = parsed.episodes.firstOrNull()?.audioTracks?.takeIf { it.isNotEmpty() } ?: parsed.audioTracks
                         availableAudioTracks = initialTracks
                         selectedAudioTrackId = initialTracks.firstOrNull()?.id
@@ -487,13 +490,13 @@ class PlaybackController(
         videoLoadingJob?.cancel()
         videoLoadingJob = scope.launch {
             var playStreamUrl = track.streamUrl
-            var playHeaders = mapOf<String, String>()
+            var playHeaders = currentVideoHeaders
 
             if (!playStreamUrl.endsWith(".m3u8") && !playStreamUrl.endsWith(".mp4") && !playStreamUrl.endsWith(".mkv") && !playStreamUrl.contains(".m3u8")) {
-                val parsed = withContext(Dispatchers.IO) { UniversalVideoParser.parse(playStreamUrl) }
+                val parsed = withContext(Dispatchers.IO) { UniversalVideoParser.parse(playStreamUrl, currentVideoHeaders) }
                 if (parsed != null && parsed.streamUrl.isNotBlank()) {
                     playStreamUrl = parsed.streamUrl
-                    playHeaders = parsed.headers
+                    playHeaders = parsed.headers.ifEmpty { currentVideoHeaders }
                 }
             }
 
@@ -552,14 +555,14 @@ class PlaybackController(
             videoLoadingJob?.cancel()
             videoLoadingJob = scope.launch {
                 var playStreamUrl = ep.streamUrl
-                var playHeaders = mapOf<String, String>()
+                var playHeaders = currentVideoHeaders
 
                 // If ep.streamUrl is a web page link (e.g. from Lordfilm serial episode page), resolve it via parser
                 if (!playStreamUrl.endsWith(".m3u8") && !playStreamUrl.endsWith(".mp4") && !playStreamUrl.endsWith(".mkv") && !playStreamUrl.contains(".m3u8")) {
-                    val parsed = withContext(Dispatchers.IO) { UniversalVideoParser.parse(playStreamUrl) }
+                    val parsed = withContext(Dispatchers.IO) { UniversalVideoParser.parse(playStreamUrl, currentVideoHeaders) }
                     if (parsed != null && parsed.streamUrl.isNotBlank()) {
                         playStreamUrl = parsed.streamUrl
-                        playHeaders = parsed.headers
+                        playHeaders = parsed.headers.ifEmpty { currentVideoHeaders }
                     }
                 }
 

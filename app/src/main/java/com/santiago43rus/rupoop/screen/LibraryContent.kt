@@ -147,37 +147,65 @@ fun LibraryContent(vm: AppViewModel, listState: LazyListState) {
             pendingDeleteAction = { fromGist -> vm.removeFromWatchLater(video, fromGist) }
         }, { vm.showDownloadDialog = it })
         LibrarySubScreen.PLAYLISTS -> {
-            LazyColumn(Modifier.fillMaxSize()) {
-                items(vm.userRegistry.playlists) { playlist ->
-                    LibraryRow(
-                        Icons.AutoMirrored.Filled.PlaylistPlay,
-                        playlist.name,
-                        playlist.videos.size.toString(),
-                        onAction = {
-                            deleteDialogTitle = "Удалить плейлист"
-                            deleteDialogMessage = "Вы уверены, что хотите удалить плейлист \"${playlist.name}\"?"
-                            deleteDialogShowGist = vm.isAuthenticated
-                            pendingDeleteAction = { fromGist -> vm.deletePlaylist(playlist.id, fromGist) }
-                        }) {
-                        vm.selectedPlaylist = playlist
-                        vm.currentLibSub = LibrarySubScreen.PLAYLIST_DETAIL
+            var renamingPlaylist by remember { mutableStateOf<Playlist?>(null) }
+
+            if (vm.userRegistry.playlists.isEmpty()) {
+                EmptyPlaceholderView(
+                    modifier = Modifier.fillMaxSize(),
+                    title = "Плейлистов пока нет",
+                    message = "Добавляйте видео или сохраняйте плейлисты с каналов"
+                )
+            } else {
+                LazyColumn(Modifier.fillMaxSize()) {
+                    items(vm.userRegistry.playlists, key = { it.id }) { playlist ->
+                        PlaylistLibraryRow(
+                            playlist = playlist,
+                            onClick = {
+                                vm.selectedPlaylist = playlist
+                                vm.currentLibSub = LibrarySubScreen.PLAYLIST_DETAIL
+                            },
+                            onRename = { renamingPlaylist = playlist },
+                            onShare = { vm.sharePlaylist(playlist) },
+                            onDelete = {
+                                deleteDialogTitle = "Удалить плейлист"
+                                deleteDialogMessage = "Вы уверены, что хотите удалить плейлист \"${playlist.name}\"?"
+                                deleteDialogShowGist = vm.isAuthenticated
+                                pendingDeleteAction = { fromGist -> vm.deletePlaylist(playlist.id, fromGist) }
+                            }
+                        )
                     }
                 }
             }
+
+            renamingPlaylist?.let { target ->
+                RenamePlaylistDialog(
+                    currentName = target.name,
+                    onDismiss = { renamingPlaylist = null },
+                    onConfirm = { newName ->
+                        vm.renamePlaylist(target.id, newName)
+                        renamingPlaylist = null
+                    }
+                )
+            }
         }
         LibrarySubScreen.PLAYLIST_DETAIL -> {
-            VideoListScreen(
-                vm.selectedPlaylist?.videos ?: emptyList(),
-                { v -> vm.playVideo(v, vm.selectedPlaylist?.videos, true) },
-                { vm.loadAuthorVideos(it, false) },
-                { vm.shareVideo(it) },
-                { video ->
+            val activePlaylist = vm.userRegistry.playlists.find { it.id == vm.selectedPlaylist?.id } ?: vm.selectedPlaylist
+            PlaylistDetailScreen(
+                videos = activePlaylist?.videos ?: emptyList(),
+                onVideoClick = { v -> vm.playVideo(v, activePlaylist?.videos, true) },
+                onAuthorClick = { vm.loadAuthorVideos(it, false) },
+                onRemove = { video ->
                     deleteDialogTitle = "Удалить из плейлиста"
                     deleteDialogMessage = "Вы уверены, что хотите удалить это видео из плейлиста?"
                     deleteDialogShowGist = vm.isAuthenticated
-                    pendingDeleteAction = { fromGist -> vm.selectedPlaylist?.let { vm.removeFromPlaylist(it.id, video.videoUrl, fromGist) } }
+                    pendingDeleteAction = { fromGist -> activePlaylist?.let { vm.removeFromPlaylist(it.id, video.videoUrl, fromGist) } }
                 },
-                { vm.showDownloadDialog = it }
+                onSort = { mode ->
+                    activePlaylist?.let { vm.sortPlaylist(it.id, mode) }
+                },
+                onMoveVideo = { fromIdx, toIdx ->
+                    activePlaylist?.let { vm.movePlaylistVideo(it.id, fromIdx, toIdx) }
+                }
             )
         }
         LibrarySubScreen.DOWNLOADS -> {

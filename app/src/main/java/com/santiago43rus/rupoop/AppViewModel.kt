@@ -377,6 +377,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         context.startActivity(chooser)
     }
 
+    fun sharePlaylist(playlist: Playlist) {
+        val text = com.santiago43rus.rupoop.util.PlaylistSorter.formatShareText(playlist)
+        val sendIntent = Intent().apply {
+            action = Intent.ACTION_SEND
+            putExtra(Intent.EXTRA_TEXT, text)
+            type = "text/plain"
+        }
+        val chooser = Intent.createChooser(sendIntent, "Поделиться плейлистом").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(chooser)
+    }
+
     fun toggleFullscreen(fill: Boolean, isManual: Boolean = false) {
         isFullscreenVideo = fill
         if (isManual) {

@@ -10,6 +10,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import com.santiago43rus.rupoop.data.GitHubUser
 import com.santiago43rus.rupoop.data.Author
+import com.santiago43rus.rupoop.data.ChannelPlaylist
 import com.santiago43rus.rupoop.data.Playlist
 import com.santiago43rus.rupoop.data.SearchResult
 import com.santiago43rus.rupoop.service.DownloadService
@@ -71,6 +72,10 @@ fun AppViewModel.handleBack(): Boolean {
             isPortraitLocked = true
         }
         toggleFullscreen(false, true)
+        return true
+    }
+    if (isAuthorVisible && selectedChannelPlaylist != null) {
+        closeChannelPlaylist()
         return true
     }
     return navigationController.handleBack()
@@ -282,6 +287,35 @@ var AppViewModel.isRefreshingSubs: Boolean
 var AppViewModel.hasMoreSubsVideos: Boolean
     get() = contentFeedController.hasMoreSubsVideos
     set(value) { contentFeedController.hasMoreSubsVideos = value }
+
+val AppViewModel.authorPlaylists: List<ChannelPlaylist>
+    get() = contentFeedController.authorPlaylists
+
+val AppViewModel.isLoadingAuthorPlaylists: Boolean
+    get() = contentFeedController.isLoadingAuthorPlaylists
+
+val AppViewModel.selectedChannelPlaylist: ChannelPlaylist?
+    get() = contentFeedController.selectedChannelPlaylist
+
+val AppViewModel.channelPlaylistVideos: List<SearchResult>
+    get() = contentFeedController.channelPlaylistVideos
+
+val AppViewModel.isLoadingChannelPlaylistVideos: Boolean
+    get() = contentFeedController.isLoadingChannelPlaylistVideos
+
+val AppViewModel.isLoadingMoreChannelPlaylistVideos: Boolean
+    get() = contentFeedController.isLoadingMoreChannelPlaylistVideos
+
+val AppViewModel.hasMoreChannelPlaylistVideos: Boolean
+    get() = contentFeedController.hasMoreChannelPlaylistVideos
+
+var AppViewModel.savingChannelPlaylistId: Long?
+    get() = contentFeedController.savingChannelPlaylistId
+    set(value) { contentFeedController.savingChannelPlaylistId = value }
+
+fun AppViewModel.openChannelPlaylist(playlist: ChannelPlaylist) = contentFeedController.openChannelPlaylist(playlist)
+fun AppViewModel.closeChannelPlaylist() = contentFeedController.closeChannelPlaylist()
+fun AppViewModel.loadMoreChannelPlaylistVideos() = contentFeedController.loadChannelPlaylistVideos(isLoadMore = true)
 
 @UnstableApi
 fun AppViewModel.loadHome(isLoadMore: Boolean) = contentFeedController.loadHome(isLoadMore)

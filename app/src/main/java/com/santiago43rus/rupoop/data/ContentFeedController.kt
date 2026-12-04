@@ -46,6 +46,17 @@ class ContentFeedController(
     var authorPage by mutableIntStateOf(1)
     var hasMoreAuthorVideos by mutableStateOf(true)
 
+    // ── Channel Playlists (Author) ──
+    var authorPlaylists by mutableStateOf<List<ChannelPlaylist>>(emptyList())
+    var isLoadingAuthorPlaylists by mutableStateOf(false)
+    var selectedChannelPlaylist by mutableStateOf<ChannelPlaylist?>(null)
+    var channelPlaylistVideos by mutableStateOf<List<SearchResult>>(emptyList())
+    var isLoadingChannelPlaylistVideos by mutableStateOf(false)
+    var isLoadingMoreChannelPlaylistVideos by mutableStateOf(false)
+    var hasMoreChannelPlaylistVideos by mutableStateOf(true)
+    var channelPlaylistPage by mutableIntStateOf(1)
+    var savingChannelPlaylistId by mutableStateOf<Long?>(null)
+
     // ── Pagination: Subscriptions ──
     var subsPage by mutableIntStateOf(1)
     var hasMoreSubsVideos by mutableStateOf(true)
@@ -234,6 +245,9 @@ class ContentFeedController(
                     hasMoreAuthorVideos = true
                     onAuthorSelected(author)
                     authorVideos = emptyList()
+                    authorPlaylists = emptyList()
+                    selectedChannelPlaylist = null
+                    channelPlaylistVideos = emptyList()
 
                     onAuthorVisibleChanged(true)
                     if (getPlayerState() == PlayerState.FULL) setPlayerState(PlayerState.MINI)
@@ -245,6 +259,27 @@ class ContentFeedController(
                         author.avatarUrl?.contains("vk.com") == true || author.avatarUrl?.contains("userapi") == true -> "VK"
                         else -> "RUTUBE"
                     }
+
+                    val playlistsDeferred = if (!isLoadMore && platform == "RUTUBE" && author.id != null) {
+                        isLoadingAuthorPlaylists = true
+                        scope.async(Dispatchers.IO) {
+                            try {
+                                val collected = mutableListOf<ChannelPlaylist>()
+                                var page = 1
+                                var hasNext = true
+                                while (hasNext && page <= 5) {
+                                    val resp = RetrofitClient.api.getAuthorPlaylists(author.id.toString(), page = page)
+                                    collected.addAll(resp.results.filter { !it.isHidden && it.videosCount > 0 })
+                                    hasNext = resp.hasNext
+                                    page++
+                                }
+                                collected.distinctBy { it.id }
+                            } catch (e: Exception) {
+                                Log.w("Rupoop", "Author playlists load error", e)
+                                emptyList()
+                            }
+                        }
+                    } else null
 
                     val rawResults: List<SearchResult> = when (platform) {
                         "LORDFILM" -> {
@@ -272,6 +307,11 @@ class ContentFeedController(
                         }
                     }
 
+                    if (playlistsDeferred != null) {
+                        authorPlaylists = playlistsDeferred.await()
+                        isLoadingAuthorPlaylists = false
+                    }
+
                     if (rawResults.isEmpty()) {
                         hasMoreAuthorVideos = false
                     } else {
@@ -288,8 +328,70 @@ class ContentFeedController(
                 } finally {
                     isRefreshingAuthor = false
                     isAuthorLoadingMore = false
+                    isLoadingAuthorPlaylists = false
                 }
             }
         }
+    }
+
+    fun openChannelPlaylist(playlist: ChannelPlaylist) {
+        selectedChannelPlaylist = playlist
+        channelPlaylistVideos = emptyList()
+        channelPlaylistPage = 1
+        hasMoreChannelPlaylistVideos = true
+        loadChannelPlaylistVideos(isLoadMore = false)
+    }
+
+    fun closeChannelPlaylist() {
+        selectedChannelPlaylist = null
+        channelPlaylistVideos = emptyList()
+    }
+
+    fun loadChannelPlaylistVideos(isLoadMore: Boolean) {
+        val pl = selectedChannelPlaylist ?: return
+        if (isLoadMore && (!hasMoreChannelPlaylistVideos || isLoadingMoreChannelPlaylistVideos)) return
+
+        scope.launch {
+            if (isLoadMore) {
+                isLoadingMoreChannelPlaylistVideos = true
+                channelPlaylistPage++
+            } else {
+                isLoadingChannelPlaylistVideos = true
+                channelPlaylistPage = 1
+                hasMoreChannelPlaylistVideos = true
+            }
+            try {
+                val resp = withContext(Dispatchers.IO) {
+                    RetrofitClient.api.getPlaylistVideos(pl.id.toString(), page = channelPlaylistPage)
+                }
+                val filtered = filterHiddenAndDisliked(resp.results)
+                hasMoreChannelPlaylistVideos = resp.hasNext && resp.results.isNotEmpty()
+                channelPlaylistVideos = if (isLoadMore) {
+                    (channelPlaylistVideos + filtered).distinctBy { it.videoUrl }
+                } else {
+                    filtered.distinctBy { it.videoUrl }
+                }
+            } catch (e: Exception) {
+                Log.e("Rupoop", "Channel playlist videos load error", e)
+                if (isLoadMore) channelPlaylistPage--
+                hasMoreChannelPlaylistVideos = false
+            } finally {
+                isLoadingChannelPlaylistVideos = false
+                isLoadingMoreChannelPlaylistVideos = false
+            }
+        }
+    }
+
+    suspend fun fetchAllChannelPlaylistVideos(playlistId: Long): List<SearchResult> = withContext(Dispatchers.IO) {
+        val all = mutableListOf<SearchResult>()
+        var page = 1
+        var hasNext = true
+        while (hasNext && page <= 20) {
+            val resp = RetrofitClient.api.getPlaylistVideos(playlistId.toString(), page = page)
+            all.addAll(resp.results)
+            hasNext = resp.hasNext && resp.results.isNotEmpty()
+            page++
+        }
+        all.distinctBy { it.videoUrl }
     }
 }

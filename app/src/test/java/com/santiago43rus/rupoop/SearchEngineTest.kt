@@ -147,4 +147,64 @@ class SearchEngineTest {
             assertTrue("Video should match requested author", match)
         }
     }
+
+    @Test
+    fun testLordfilmMovieAndFastSearchParsing() {
+        val movieHtml = """
+            <div class="item expand-link">
+                <div class="item__img">
+                    <img alt="Полдень (2026)" data-src="/uploads/posts/high-noon.jpg" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==">
+                </div>
+                <a class="item__title" href="/film/high-noon-47966/">Полдень</a>
+            </div>
+        """.trimIndent()
+
+        val parsedMovie = LordfilmSearchEngine.parseCardsFromHtml(movieHtml, "https://lordfilm.movie")
+        assertEquals(1, parsedMovie.size)
+        assertEquals("Полдень (2026)", parsedMovie[0].title)
+        assertEquals("https://lordfilm.movie/film/high-noon-47966/", parsedMovie[0].videoUrl)
+        assertEquals("https://lordfilm.movie/uploads/posts/high-noon.jpg", parsedMovie[0].thumbnailUrl)
+
+        val fastSearchHtml = """
+            <a class="fs-result" href="https://lordfilm.top/6348-devochka-kozochka-2026.html">
+                <div class="fs-result__img"><img src="/uploads/posts/goat.jpg" alt="Девочка-Козочка"></div>
+                <div class="fs-result__title">Девочка-Козочка (2026)</div>
+            </a>
+        """.trimIndent()
+
+        val parsedFast = LordfilmSearchEngine.parseCardsFromHtml(fastSearchHtml, "https://lordfilm.top")
+        assertEquals(1, parsedFast.size)
+        assertEquals("Девочка-Козочка (2026)", parsedFast[0].title)
+        assertEquals("https://lordfilm.top/6348-devochka-kozochka-2026.html", parsedFast[0].videoUrl)
+        assertEquals("https://lordfilm.top/uploads/posts/goat.jpg", parsedFast[0].thumbnailUrl)
+    }
+
+    @Test
+    fun testLordserialShowAndInfoParsingAndQueryCleanup() {
+        assertEquals("полдень", LordfilmSearchEngine.cleanSearchQuery("сериал полдень 2026"))
+        assertEquals("Король Талсы", LordfilmSearchEngine.cleanSearchQuery("Король Талсы смотреть онлайн"))
+
+        val showHtml = """
+            <a class="network__item d-flex fd-column has-overlay" href="https://lordserial.show/12299-habeas-corpus.html">
+                <div class="top__img">
+                    <img src="/images/w300/test.jpg" alt="Хабеас корпус (сериал, 2026)">
+                    <div class="top__desc"><div class="top__title line-clamp">Хабеас корпус</div></div>
+                </div>
+            </a>
+        """.trimIndent()
+        val parsedShow = LordfilmSearchEngine.parseCardsFromHtml(showHtml, "https://lordserial.show")
+        assertEquals(1, parsedShow.size)
+        assertEquals("Хабеас корпус", parsedShow[0].title)
+        assertEquals("https://lordserial.show/12299-habeas-corpus.html", parsedShow[0].videoUrl)
+    }
+
+    @Test
+    fun testLiveLordfilmQueries() = runBlocking {
+        val queries = listOf("Полдень", "сериал полдень", "Человек паук", "Король Талсы", "Девочка козочка")
+        for (q in queries) {
+            val results = LordfilmSearchEngine.search(q)
+            println("Lordfilm '$q': ${results.size} results -> ${results.take(3).map { "${it.title} [${it.videoUrl}]" }}")
+            assertTrue("Lordfilm search for '$q' should return results", results.isNotEmpty())
+        }
+    }
 }

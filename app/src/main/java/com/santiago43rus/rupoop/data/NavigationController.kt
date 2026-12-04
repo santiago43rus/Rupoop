@@ -197,6 +197,10 @@ class NavigationController(
         }
 
         if (topVisible == OverlayState.AUTHOR) { isAuthorVisible = false; return true }
+        if (currentLibSub == LibrarySubScreen.PLAYLIST_DETAIL) {
+            currentLibSub = LibrarySubScreen.PLAYLISTS
+            return true
+        }
         if (currentLibSub != LibrarySubScreen.NONE) { currentLibSub = LibrarySubScreen.NONE; return true }
         if (currentNav != NavItem.HOME) { currentNav = NavItem.HOME; searchQuery = ""; return true }
 

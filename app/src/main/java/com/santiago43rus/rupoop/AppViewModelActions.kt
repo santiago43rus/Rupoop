@@ -1,9 +1,14 @@
 package com.santiago43rus.rupoop
 
+import androidx.lifecycle.viewModelScope
 import androidx.media3.common.util.UnstableApi
 import com.santiago43rus.rupoop.data.Author
+import com.santiago43rus.rupoop.data.ChannelPlaylist
 import com.santiago43rus.rupoop.data.SearchResult
+import com.santiago43rus.rupoop.util.PlaylistSortMode
+import com.santiago43rus.rupoop.util.PlaylistSorter
 import com.santiago43rus.rupoop.util.extractId
+import kotlinx.coroutines.launch
 
 // ── Subscription toggle ──
 @UnstableApi
@@ -177,11 +182,85 @@ fun AppViewModel.clearSearchHistory(deleteFromGist: Boolean = false) {
 fun AppViewModel.deletePlaylist(id: String, deleteFromGist: Boolean = false) {
     registryManager.deletePlaylist(id)
     userRegistry = registryManager.registry
+    if (selectedPlaylist?.id == id) {
+        selectedPlaylist = null
+    }
     if (deleteFromGist) {
         pushToGitHub(forceDirect = true)
         showSnackbar("Плейлист удален локально и из GitHub Gist")
     } else {
         showSnackbar("Плейлист удален")
+    }
+}
+
+@UnstableApi
+fun AppViewModel.renamePlaylist(playlistId: String, newName: String) {
+    val trimmed = newName.trim()
+    if (trimmed.isBlank()) return
+    val renamed = registryManager.renamePlaylist(playlistId, trimmed)
+    if (!renamed) {
+        showSnackbar("Плейлист с названием «$trimmed» уже существует")
+        return
+    }
+    userRegistry = registryManager.registry
+    if (selectedPlaylist?.id == playlistId) {
+        selectedPlaylist = userRegistry.playlists.find { it.id == playlistId }
+    }
+    pushToGitHub()
+    showSnackbar("Плейлист переименован в «$trimmed»")
+}
+
+@UnstableApi
+fun AppViewModel.sortPlaylist(playlistId: String, mode: PlaylistSortMode) {
+    val current = userRegistry.playlists.find { it.id == playlistId } ?: return
+    val sorted = PlaylistSorter.sortVideos(current.videos, mode)
+    registryManager.updatePlaylistVideosOrder(playlistId, sorted)
+    userRegistry = registryManager.registry
+    if (selectedPlaylist?.id == playlistId) {
+        selectedPlaylist = userRegistry.playlists.find { it.id == playlistId }
+    }
+    pushToGitHub()
+    showSnackbar("Отсортировано: ${mode.label}")
+}
+
+@UnstableApi
+fun AppViewModel.movePlaylistVideo(playlistId: String, fromIndex: Int, toIndex: Int) {
+    val current = userRegistry.playlists.find { it.id == playlistId } ?: return
+    val reordered = PlaylistSorter.moveItem(current.videos, fromIndex, toIndex)
+    if (reordered == current.videos) return
+    registryManager.updatePlaylistVideosOrder(playlistId, reordered)
+    userRegistry = registryManager.registry
+    if (selectedPlaylist?.id == playlistId) {
+        selectedPlaylist = userRegistry.playlists.find { it.id == playlistId }
+    }
+    pushToGitHub()
+}
+
+@UnstableApi
+fun AppViewModel.saveChannelPlaylist(playlist: ChannelPlaylist) {
+    if (savingChannelPlaylistId == playlist.id) return
+    savingChannelPlaylistId = playlist.id
+    viewModelScope.launch {
+        try {
+            val videos = if (selectedChannelPlaylist?.id == playlist.id && !hasMoreChannelPlaylistVideos && channelPlaylistVideos.isNotEmpty()) {
+                channelPlaylistVideos
+            } else {
+                contentFeedController.fetchAllChannelPlaylistVideos(playlist.id)
+            }
+            if (videos.isEmpty()) {
+                showSnackbar("Не удалось загрузить видео из плейлиста")
+                return@launch
+            }
+            val sourceUrl = "https://rutube.ru/plst/${playlist.id}/"
+            val saved = registryManager.saveChannelPlaylist(playlist.title, videos, sourceUrl)
+            userRegistry = registryManager.registry
+            pushToGitHub()
+            showSnackbar("Плейлист «${saved.name}» сохранён (${saved.videos.size})")
+        } catch (_: Exception) {
+            showSnackbar("Ошибка сохранения плейлиста")
+        } finally {
+            savingChannelPlaylistId = null
+        }
     }
 }
 

@@ -181,6 +181,79 @@ fun PlaylistSelectionDialog(
 }
 
 @Composable
+fun RenamePlaylistDialog(
+    currentName: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit
+) {
+    val focusRequester = remember { FocusRequester() }
+    val nameState = rememberTextFieldState(currentName)
+    val currentText by remember { derivedStateOf { nameState.text.toString() } }
+
+    LaunchedEffect(Unit) {
+        focusRequester.requestFocus()
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Переименовать плейлист") },
+        text = {
+            OutlinedTextField(
+                state = nameState,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp)
+                    .focusRequester(focusRequester),
+                lineLimits = androidx.compose.foundation.text.input.TextFieldLineLimits.SingleLine,
+                textStyle = LocalTextStyle.current.copy(color = MaterialTheme.colorScheme.onBackground, fontSize = 14.sp),
+                placeholder = {
+                    Text("Название плейлиста", color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f), fontSize = 14.sp)
+                },
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Done),
+                onKeyboardAction = {
+                    if (currentText.isNotBlank()) {
+                        onConfirm(currentText.trim())
+                    }
+                },
+                shape = RoundedCornerShape(24.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = Color.Transparent,
+                    unfocusedBorderColor = Color.Transparent,
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                    disabledBorderColor = Color.Transparent,
+                    disabledContainerColor = Color.Transparent,
+                    cursorColor = MaterialTheme.colorScheme.primary
+                ),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (currentText.isNotBlank()) {
+                        onConfirm(currentText.trim())
+                    }
+                },
+                enabled = currentText.isNotBlank(),
+                colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
+                shape = RoundedCornerShape(50)
+            ) {
+                Text("Сохранить", fontWeight = androidx.compose.ui.text.font.FontWeight.Medium)
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurface)
+            ) {
+                Text("Отмена")
+            }
+        }
+    )
+}
+
+@Composable
 fun DeleteConfirmationDialog(
     title: String,
     message: String,

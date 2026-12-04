@@ -43,7 +43,7 @@ fun RutubeAppOverlays(
                 isRefreshing = vm.isRefreshingAuthor, isLoadingMore = vm.isAuthorLoadingMore, hasMoreVideos = vm.hasMoreAuthorVideos,
                 onRefresh = { vm.selectedAuthor?.let { vm.loadAuthorVideos(it, false) } },
                 onLoadMore = { vm.selectedAuthor?.let { vm.loadAuthorVideos(it, true) } },
-                onVideoClick = { video, list -> vm.playVideo(video, list) },
+                onVideoClick = { video, list, isPlaylist -> vm.playVideo(video, list, isPlaylist) },
                 onAuthorClick = { vm.loadAuthorVideos(it, false) },
                 onToggleSubscription = { author, fromGist ->
                     val isSubbed = vm.userRegistry.subscriptions.any { it.name.equals(author.name, ignoreCase = true) }
@@ -59,7 +59,19 @@ fun RutubeAppOverlays(
                 onSortChange = { newSort ->
                     vm.authorSortOrder = newSort
                     vm.selectedAuthor?.let { vm.loadAuthorVideos(it, false) }
-                }
+                },
+                authorPlaylists = vm.authorPlaylists,
+                isLoadingAuthorPlaylists = vm.isLoadingAuthorPlaylists,
+                selectedChannelPlaylist = vm.selectedChannelPlaylist,
+                channelPlaylistVideos = vm.channelPlaylistVideos,
+                isLoadingChannelPlaylistVideos = vm.isLoadingChannelPlaylistVideos,
+                isLoadingMoreChannelPlaylistVideos = vm.isLoadingMoreChannelPlaylistVideos,
+                hasMoreChannelPlaylistVideos = vm.hasMoreChannelPlaylistVideos,
+                savingChannelPlaylistId = vm.savingChannelPlaylistId,
+                onOpenChannelPlaylist = { vm.openChannelPlaylist(it) },
+                onCloseChannelPlaylist = { vm.closeChannelPlaylist() },
+                onLoadMoreChannelPlaylistVideos = { vm.loadMoreChannelPlaylistVideos() },
+                onSaveChannelPlaylist = { vm.saveChannelPlaylist(it) }
             )
         }
     }

@@ -60,7 +60,7 @@ object PlatformSearchEngineResolver {
 
     fun isLordfilmUrl(url: String): Boolean {
         val lower = url.lowercase()
-        return lower.contains("lordfilm") || lower.contains("lordserials")
+        return lower.contains("lordfilm") || lower.contains("lordserial")
     }
 
     fun resolve(videoUrl: String): PlatformVideoSearchEngine {

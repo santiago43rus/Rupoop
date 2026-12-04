@@ -34,6 +34,18 @@ interface RutubeApi {
         @Query("page") page: Int = 1
     ): SearchResponse
 
+    @GET("api/playlist/user/{id}/?format=json")
+    suspend fun getAuthorPlaylists(
+        @Path("id") id: String,
+        @Query("page") page: Int = 1
+    ): ChannelPlaylistsResponse
+
+    @GET("api/playlist/custom/{id}/videos/?format=json")
+    suspend fun getPlaylistVideos(
+        @Path("id") id: String,
+        @Query("page") page: Int = 1
+    ): PlaylistVideosResponse
+
     @GET("api/video/topic/1/?format=json")
     suspend fun getLiveStreams(
         @Query("page") page: Int = 1,
