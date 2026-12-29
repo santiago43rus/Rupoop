@@ -2,6 +2,8 @@ package com.santiago43rus.rupoop.parser
 
 import android.util.Log
 import com.santiago43rus.rupoop.network.RetrofitClient
+import com.santiago43rus.rupoop.network.SearchHttpClient
+import com.santiago43rus.rupoop.util.HtmlTextUtils
 import java.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -17,21 +19,21 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import java.net.URI
-import java.util.concurrent.TimeUnit
+import java.util.concurrent.ConcurrentHashMap
 import java.util.regex.Pattern
 
 object UnifiedWebVideoParser {
 
     private const val TAG = "UnifiedWebVideoParser"
-    private const val USER_AGENT =
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
+    private const val USER_AGENT = SearchHttpClient.DESKTOP_USER_AGENT
 
-    private val httpClient = OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
-        .followRedirects(true)
-        .followSslRedirects(true)
-        .build()
+    private val httpClient: OkHttpClient = SearchHttpClient.parserClient
+    private val patternCache = ConcurrentHashMap<String, Pattern>()
+
+    private fun cachedPattern(regex: String, flags: Int): Pattern {
+        val key = "$flags:$regex"
+        return patternCache.computeIfAbsent(key) { Pattern.compile(regex, flags) }
+    }
 
     suspend fun parse(url: String): ParsedVideo? = withContext(Dispatchers.IO) {
         try {
@@ -894,14 +896,14 @@ object UnifiedWebVideoParser {
     }
 
     private fun extractMetaContent(html: String, property: String): String? {
-        val pattern = Pattern.compile(
+        val pattern = cachedPattern(
             """<meta\s+[^>]*property=["']${Pattern.quote(property)}["'][^>]*content=["']([^"']*)["']""",
             Pattern.CASE_INSENSITIVE
         )
         val matcher = pattern.matcher(html)
         if (matcher.find()) return unescapeHtml(matcher.group(1))
 
-        val namePattern = Pattern.compile(
+        val namePattern = cachedPattern(
             """<meta\s+[^>]*name=["']${Pattern.quote(property)}["'][^>]*content=["']([^"']*)["']""",
             Pattern.CASE_INSENSITIVE
         )
@@ -912,13 +914,13 @@ object UnifiedWebVideoParser {
     }
 
     private fun extractTagContent(html: String, tag: String): String? {
-        val pattern = Pattern.compile("""<$tag[^>]*>(.*?)</$tag>""", Pattern.CASE_INSENSITIVE or Pattern.DOTALL)
+        val pattern = cachedPattern("""<$tag[^>]*>(.*?)</$tag>""", Pattern.CASE_INSENSITIVE or Pattern.DOTALL)
         val matcher = pattern.matcher(html)
         return if (matcher.find()) unescapeHtml(matcher.group(1)?.trim()) else null
     }
 
     private fun extractRegex(html: String, regex: String): String? {
-        val pattern = Pattern.compile(regex, Pattern.CASE_INSENSITIVE or Pattern.DOTALL)
+        val pattern = cachedPattern(regex, Pattern.CASE_INSENSITIVE or Pattern.DOTALL)
         val matcher = pattern.matcher(html)
         return if (matcher.find()) matcher.group(1) else null
     }
@@ -1136,16 +1138,7 @@ object UnifiedWebVideoParser {
 
     private fun unescapeHtml(text: String?): String? {
         if (text == null) return null
-        return text
-            .replace("&amp;", "&")
-            .replace("&quot;", "\"")
-            .replace("&#39;", "'")
-            .replace("&lt;", "<")
-            .replace("&gt;", ">")
-            .replace("&ndash;", "–")
-            .replace("&mdash;", "—")
-            .replace("&#160;", " ")
-            .replace("&nbsp;", " ")
+        return HtmlTextUtils.decodeEntitiesOnly(text)
     }
 
     private suspend fun parseCdnVideoHub(

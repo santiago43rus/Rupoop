@@ -2,6 +2,9 @@ package com.santiago43rus.rupoop.parser
 
 import android.util.Log
 import com.santiago43rus.rupoop.network.RetrofitClient
+import com.santiago43rus.rupoop.network.SearchHttpClient
+import com.santiago43rus.rupoop.network.fetchTextCancellable
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.regex.Pattern
@@ -9,6 +12,10 @@ import java.util.regex.Pattern
 object UniversalVideoParser {
 
     private const val TAG = "UniversalVideoParser"
+    private val CDN_HLS_REGEX = Regex(""""hlsUrl"\s*:\s*"([^"]+)"""")
+    private val CDN_FHD_REGEX = Regex(""""mpegFullHdUrl"\s*:\s*"([^"]+)"""")
+    private val CDN_HIGH_REGEX = Regex(""""mpegHighUrl"\s*:\s*"([^"]+)"""")
+    private val CDN_MED_REGEX = Regex(""""mpegMediumUrl"\s*:\s*"([^"]+)"""")
 
     private val DOMAIN_URL_PATTERN = Pattern.compile(
         """^[a-zA-Z0-9][-a-zA-Z0-9.]*\.[a-zA-Z]{2,}(?:/[^\s]*)?$""",
@@ -129,11 +136,7 @@ object UniversalVideoParser {
             // 5. CdnVideoHub direct video API endpoint
             if (url.contains("plapi.cdnvideohub.com/api/v1/player/sv/video/")) {
                 try {
-                    val ua = extraHeaders["User-Agent"] ?: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
-                    val client = okhttp3.OkHttpClient.Builder()
-                        .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
-                        .readTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
-                        .build()
+                    val ua = extraHeaders["User-Agent"] ?: SearchHttpClient.DESKTOP_USER_AGENT
                     val candidateOrigins = listOfNotNull(
                         extraHeaders["Origin"]?.takeIf { it.isNotBlank() && !it.contains("player.cdnvideohub.com") },
                         "https://lordserials.fan",
@@ -149,13 +152,13 @@ object UniversalVideoParser {
                             .header("Origin", origin)
                             .header("Referer", "$origin/")
                             .build()
-                        val resp = client.newCall(req).execute()
-                        if (!resp.isSuccessful) continue
-                        val body = resp.body.string()
-                        val hls = Regex(""""hlsUrl"\s*:\s*"([^"]+)"""").find(body)?.groupValues?.get(1)
-                            ?: Regex(""""mpegFullHdUrl"\s*:\s*"([^"]+)"""").find(body)?.groupValues?.get(1)
-                            ?: Regex(""""mpegHighUrl"\s*:\s*"([^"]+)"""").find(body)?.groupValues?.get(1)
-                            ?: Regex(""""mpegMediumUrl"\s*:\s*"([^"]+)"""").find(body)?.groupValues?.get(1)
+                        val resp = SearchHttpClient.parserClient.fetchTextCancellable(req)
+                        if (!resp.isSuccessful || resp.body.isEmpty()) continue
+                        val body = resp.body
+                        val hls = CDN_HLS_REGEX.find(body)?.groupValues?.get(1)
+                            ?: CDN_FHD_REGEX.find(body)?.groupValues?.get(1)
+                            ?: CDN_HIGH_REGEX.find(body)?.groupValues?.get(1)
+                            ?: CDN_MED_REGEX.find(body)?.groupValues?.get(1)
                         if (!hls.isNullOrBlank()) {
                             val cleanHls = hls.replace("\\/", "/").replace("\\u0026", "&")
                             return@withContext ParsedVideo(
@@ -172,6 +175,8 @@ object UniversalVideoParser {
                             )
                         }
                     }
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     Log.w(TAG, "Error parsing direct CdnVideoHub video API: $url", e)
                 }

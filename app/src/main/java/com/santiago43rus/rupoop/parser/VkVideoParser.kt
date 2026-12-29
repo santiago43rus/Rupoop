@@ -1,35 +1,30 @@
 package com.santiago43rus.rupoop.parser
 
 import android.util.Log
+import com.santiago43rus.rupoop.network.SearchHttpClient
+import com.santiago43rus.rupoop.network.fetchTextCancellable
+import com.santiago43rus.rupoop.network.resolveRedirectUrlCancellable
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.FormBody
-import okhttp3.OkHttpClient
 import okhttp3.Request
-import java.util.concurrent.TimeUnit
+import java.util.concurrent.ConcurrentHashMap
 import java.util.regex.Pattern
 
 object VkVideoParser {
 
     private const val TAG = "VkVideoParser"
-    private const val USER_AGENT =
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
+    private const val USER_AGENT = SearchHttpClient.DESKTOP_USER_AGENT
 
-    private val httpClient = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(12, TimeUnit.SECONDS)
-        .followRedirects(true)
-        .followSslRedirects(true)
-        .cookieJar(object : okhttp3.CookieJar {
-            private val cookieStore = mutableMapOf<String, List<okhttp3.Cookie>>()
-            override fun saveFromResponse(url: okhttp3.HttpUrl, cookies: List<okhttp3.Cookie>) {
-                cookieStore[url.host] = cookies
-            }
-            override fun loadForRequest(url: okhttp3.HttpUrl): List<okhttp3.Cookie> {
-                return cookieStore[url.host] ?: emptyList()
-            }
-        })
-        .build()
+    private val OID_ID_PATTERN = Pattern.compile("""video(-?\d+)_(\d+)""")
+    private val CLIP_PATTERN = Pattern.compile("""clip(-?\d+)_(\d+)""")
+    private val patternCache = ConcurrentHashMap<String, Pattern>()
+
+    private fun cachedPattern(regex: String, flags: Int): Pattern {
+        val key = "$flags:$regex"
+        return patternCache.computeIfAbsent(key) { Pattern.compile(regex, flags) }
+    }
 
     fun isVkUrl(url: String): Boolean {
         val lower = url.lowercase()
@@ -55,7 +50,7 @@ object VkVideoParser {
                 lower.contains("18+ для просмотра")
     }
 
-    private fun resolveShortUrlIfNeeded(url: String): String {
+    private suspend fun resolveShortUrlIfNeeded(url: String): String {
         val lower = url.lowercase()
         if (!lower.contains("vk.cc") && !lower.contains("multiqr.ru")) return url
         return try {
@@ -64,9 +59,9 @@ object VkVideoParser {
                 .header("User-Agent", USER_AGENT)
                 .head()
                 .build()
-            httpClient.newCall(req).execute().use { resp ->
-                resp.request.url.toString()
-            }
+            SearchHttpClient.vkClient.resolveRedirectUrlCancellable(req)
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             url
         }
@@ -114,13 +109,15 @@ object VkVideoParser {
 
             Log.w(TAG, "All VK parsing methods failed for $url")
             null
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Error parsing VK video: $url", e)
             null
         }
     }
 
-    private fun fetchFromAlVideo(
+    private suspend fun fetchFromAlVideo(
         oid: String,
         id: String,
         originalUrl: String,
@@ -148,9 +145,9 @@ object VkVideoParser {
             }
             val request = reqBuilder.post(formBuilder.build()).build()
 
-            val response = httpClient.newCall(request).execute()
-            if (!response.isSuccessful) return null to false
-            val body = response.body.string()
+            val response = SearchHttpClient.vkClient.fetchTextCancellable(request)
+            if (!response.isSuccessful || response.body.isEmpty()) return null to false
+            val body = response.body
 
             val ageRestricted = isAgeRestrictedPayload(body)
             val streamUrl = extractStreamUrl(body) ?: return null to ageRestricted
@@ -198,13 +195,15 @@ object VkVideoParser {
                 sourceName = "VK",
                 isAgeRestricted = ageRestricted
             ) to ageRestricted
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.w(TAG, "al_video.php failed for ${oid}_$id", e)
             return null to false
         }
     }
 
-    private fun fetchFromHtml(
+    private suspend fun fetchFromHtml(
         targetUrl: String,
         originalUrl: String,
         ageConfirmed: Boolean
@@ -220,9 +219,9 @@ object VkVideoParser {
             }
             val request = reqBuilder.build()
 
-            val response = httpClient.newCall(request).execute()
-            if (!response.isSuccessful) return null to false
-            val html = response.body.string()
+            val response = SearchHttpClient.vkClient.fetchTextCancellable(request)
+            if (!response.isSuccessful || response.body.isEmpty()) return null to false
+            val html = response.body
 
             val ageRestricted = isAgeRestrictedPayload(html)
             val streamUrl = extractStreamUrl(html) ?: return null to ageRestricted
@@ -266,6 +265,8 @@ object VkVideoParser {
                 sourceName = "VK",
                 isAgeRestricted = ageRestricted
             ) to ageRestricted
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.w(TAG, "fetchFromHtml failed for $targetUrl", e)
             return null to false
@@ -277,15 +278,13 @@ object VkVideoParser {
         var id: String? = null
         var hash: String? = null
 
-        val oidIdPattern = Pattern.compile("""video(-?\d+)_(\d+)""")
-        val oidIdMatcher = oidIdPattern.matcher(url)
+        val oidIdMatcher = OID_ID_PATTERN.matcher(url)
         if (oidIdMatcher.find()) {
             oid = oidIdMatcher.group(1)
             id = oidIdMatcher.group(2)
         }
 
-        val clipPattern = Pattern.compile("""clip(-?\d+)_(\d+)""")
-        val clipMatcher = clipPattern.matcher(url)
+        val clipMatcher = CLIP_PATTERN.matcher(url)
         if (clipMatcher.find()) {
             oid = clipMatcher.group(1)
             id = clipMatcher.group(2)
@@ -303,7 +302,7 @@ object VkVideoParser {
     }
 
     private fun extractQueryParam(url: String, paramName: String): String? {
-        val pattern = Pattern.compile("""[?&]$paramName=([^&#]+)""")
+        val pattern = cachedPattern("""[?&]$paramName=([^&#]+)""", 0)
         val matcher = pattern.matcher(url)
         return if (matcher.find()) matcher.group(1) else null
     }
@@ -374,14 +373,14 @@ object VkVideoParser {
     }
 
     private fun extractMetaContent(html: String, property: String): String? {
-        val pattern = Pattern.compile(
+        val pattern = cachedPattern(
             """<meta\s+[^>]*property=["']${Pattern.quote(property)}["'][^>]*content=["']([^"']*)["']""",
             Pattern.CASE_INSENSITIVE
         )
         var matcher = pattern.matcher(html)
         if (matcher.find()) return matcher.group(1)
 
-        val namePattern = Pattern.compile(
+        val namePattern = cachedPattern(
             """<meta\s+[^>]*name=["']${Pattern.quote(property)}["'][^>]*content=["']([^"']*)["']""",
             Pattern.CASE_INSENSITIVE
         )
@@ -392,7 +391,7 @@ object VkVideoParser {
     }
 
     private fun extractTagContent(html: String, tag: String): String? {
-        val pattern = Pattern.compile(
+        val pattern = cachedPattern(
             """<$tag[^>]*>(.*?)</$tag>""",
             Pattern.CASE_INSENSITIVE or Pattern.DOTALL
         )
@@ -401,7 +400,7 @@ object VkVideoParser {
     }
 
     private fun extractRegex(html: String, regex: String): String? {
-        val pattern = Pattern.compile(regex, Pattern.CASE_INSENSITIVE)
+        val pattern = cachedPattern(regex, Pattern.CASE_INSENSITIVE)
         val matcher = pattern.matcher(html)
         return if (matcher.find()) matcher.group(1) else null
     }

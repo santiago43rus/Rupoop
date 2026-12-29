@@ -12,11 +12,18 @@ import com.santiago43rus.rupoop.parser.UniversalVideoParser
 import com.santiago43rus.rupoop.util.NavItem
 import com.santiago43rus.rupoop.util.OverlayState
 import com.santiago43rus.rupoop.util.PlayerState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.jsonPrimitive
+import java.util.LinkedHashMap
 
 enum class SearchSource(val displayName: String) {
     ALL("Все"),
@@ -41,6 +48,17 @@ enum class SearchDurationFilter(val displayName: String) {
     LONG("> 20 мин")
 }
 
+private data class SourceCacheKey(
+    val query: String,
+    val ordering: String?,
+    val source: SearchSource
+)
+
+private class CacheEntry(
+    val results: List<SearchResult>,
+    val timestampMs: Long
+)
+
 class SearchController(
     private val scope: CoroutineScope,
     private val registryManager: UserRegistryManager,
@@ -59,6 +77,18 @@ class SearchController(
     private val onPlayUrl: ((String) -> Unit)? = null
 ) {
 
+    companion object {
+        private const val CACHE_MAX_ENTRIES = 64
+        private const val CACHE_TTL_MS = 2 * 60 * 1000L // 2 minutes
+        private const val SUGGEST_DEBOUNCE_MS = 140L
+        private val ALL_SINGLE_SOURCES = listOf(
+            SearchSource.RUTUBE,
+            SearchSource.VK,
+            SearchSource.OK,
+            SearchSource.LORDFILM
+        )
+    }
+
     var searchQuery by mutableStateOf("")
     var searchSuggestions by mutableStateOf<List<String>>(emptyList())
     var isSearchExpanded by mutableStateOf(false)
@@ -70,6 +100,53 @@ class SearchController(
     var searchError by mutableStateOf(false)
 
     private var lastRawResults: List<SearchResult> = emptyList()
+    private var activeSearchJob: Job? = null
+    private var activeSuggestJob: Job? = null
+    private var activeSearchGeneration: Long = 0L
+
+    private val searchCache = object : LinkedHashMap<SourceCacheKey, CacheEntry>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<SourceCacheKey, CacheEntry>?): Boolean {
+            return size > CACHE_MAX_ENTRIES
+        }
+    }
+
+    private fun normalizeQueryKey(query: String): String = query.trim().lowercase()
+
+    private fun getCachedSourceResults(
+        query: String,
+        ordering: String?,
+        source: SearchSource
+    ): List<SearchResult>? {
+        val effOrdering = if (source == SearchSource.RUTUBE) ordering else null
+        val key = SourceCacheKey(normalizeQueryKey(query), effOrdering, source)
+        val entry = synchronized(searchCache) { searchCache[key] } ?: return null
+        if (System.currentTimeMillis() - entry.timestampMs > CACHE_TTL_MS) {
+            synchronized(searchCache) { searchCache.remove(key) }
+            return null
+        }
+        return entry.results
+    }
+
+    private fun putCachedSourceResults(
+        query: String,
+        ordering: String?,
+        source: SearchSource,
+        results: List<SearchResult>
+    ) {
+        if (results.isEmpty()) return
+        val effOrdering = if (source == SearchSource.RUTUBE) ordering else null
+        val key = SourceCacheKey(normalizeQueryKey(query), effOrdering, source)
+        synchronized(searchCache) {
+            searchCache[key] = CacheEntry(results, System.currentTimeMillis())
+        }
+    }
+
+    fun cancelActiveSearch() {
+        activeSearchJob?.cancel()
+        activeSearchJob = null
+        activeSearchGeneration++
+        isSearching = false
+    }
 
     fun selectSortOption(option: SearchSortOption) {
         selectedSortOption = option
@@ -91,6 +168,9 @@ class SearchController(
     }
 
     internal fun applySortAndDurationFilter(items: List<SearchResult>): List<SearchResult> {
+        if (selectedDurationFilter == SearchDurationFilter.ALL && selectedSortOption == SearchSortOption.RELEVANCE) {
+            return items
+        }
         val filtered = when (selectedDurationFilter) {
             SearchDurationFilter.ALL -> items
             SearchDurationFilter.SHORT -> items.filter { (it.duration ?: 0) in 1..240 }
@@ -108,25 +188,32 @@ class SearchController(
 
     fun updateSearchQuery(query: String) {
         searchQuery = query
-        if (query.isBlank()) {
+        activeSuggestJob?.cancel()
+        activeSuggestJob = null
+
+        val trimmed = query.trim()
+        if (trimmed.isEmpty() || UniversalVideoParser.isHttpUrl(trimmed)) {
             searchSuggestions = emptyList()
             return
         }
-        if (UniversalVideoParser.isHttpUrl(query)) {
-            searchSuggestions = emptyList()
-            return
-        }
-        scope.launch {
+        activeSuggestJob = scope.launch {
             try {
-                val response = withContext(Dispatchers.IO) { RetrofitClient.suggestApi.getSuggestions(query) }
-                val jsonString = response.body()?.string()
+                delay(SUGGEST_DEBOUNCE_MS)
+                val response = withContext(Dispatchers.IO) {
+                    RetrofitClient.suggestApi.getSuggestions(trimmed)
+                }
+                val jsonString = withContext(Dispatchers.IO) {
+                    response.body()?.use { it.string() }
+                }
                 if (jsonString != null) {
-                    val jsonArray = RetrofitClient.json.parseToJsonElement(jsonString) as kotlinx.serialization.json.JsonArray
-                    if (jsonArray.size > 1 && jsonArray[1] is kotlinx.serialization.json.JsonArray) {
-                        val suggestionsArray = jsonArray[1] as kotlinx.serialization.json.JsonArray
-                        searchSuggestions = suggestionsArray.map { it.toString().removeSurrounding("\"") }
+                    val jsonArray = RetrofitClient.json.parseToJsonElement(jsonString) as? JsonArray
+                    val suggestionsArray = jsonArray?.getOrNull(1) as? JsonArray
+                    if (suggestionsArray != null) {
+                        searchSuggestions = suggestionsArray.map { it.jsonPrimitive.content }
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("Rupoop", "Search suggest auto-complete error", e)
             }
@@ -134,51 +221,65 @@ class SearchController(
     }
 
     fun selectSearchSource(source: SearchSource) {
+        val trimmed = searchQuery.trim()
+        // Avoid redundant restart if user taps the already-active healthy source
+        if (source == selectedSearchSource && !searchError && (isSearching || lastRawResults.isNotEmpty())) {
+            return
+        }
+
+        // Immediately cancel any in-flight search in the previous source
+        activeSearchJob?.cancel()
+        activeSearchJob = null
+        val generation = ++activeSearchGeneration
         selectedSearchSource = source
-        // Force clear current search results immediately
+        lastRawResults = emptyList()
+        searchError = false
+
         val requestNav = getCurrentNav()
         updateSearchStates(searchQuery, emptyList(), searchSortOrder, false, true)
 
-        if (searchQuery.isNotBlank()) {
-            isSearching = true
-            searchError = false
-            scope.launch {
-                try {
-                    val newResults = executeMultiSourceSearch(searchQuery, searchSortOrder, source)
-                    val filteredResults = filterHiddenAndDisliked(newResults)
-                    lastRawResults = filteredResults
-                    val finalResults = applySortAndDurationFilter(filteredResults)
-
-                    val currentStack = getSearchStacks()[requestNav] ?: mutableListOf()
-                    if (currentStack.isNotEmpty()) {
-                        currentStack[currentStack.size - 1] = NavigationController.SearchState(searchQuery, finalResults, searchSortOrder)
-                    } else {
-                        currentStack.add(NavigationController.SearchState(searchQuery, finalResults, searchSortOrder))
-                    }
-                    getSearchStacks()[requestNav] = currentStack
-
-                    if (getCurrentNav() == requestNav) {
-                        updateSearchStates(searchQuery, finalResults, searchSortOrder, false, true)
-                    }
-                    searchError = false
-                } catch (e: Exception) {
-                    Log.e("Rupoop", "Error selecting search source: $source", e)
-                    searchError = true
-                } finally {
-                    isSearching = false
-                }
-            }
+        if (trimmed.isBlank()) {
+            isSearching = false
+            return
         }
+
+        launchSearch(
+            query = trimmed,
+            ordering = searchSortOrder,
+            source = source,
+            requestNav = requestNav,
+            generation = generation,
+            replaceStackTop = true
+        )
     }
 
     fun performSearch(query: String, ordering: String? = searchSortOrder) {
+        activeSuggestJob?.cancel()
+        activeSuggestJob = null
+
         val trimmed = query.trim()
-        if (trimmed.isBlank()) return
+        if (trimmed.isBlank()) {
+            // Reset search cleanly (used by TV "Сбросить" button)
+            activeSearchJob?.cancel()
+            activeSearchJob = null
+            activeSearchGeneration++
+            searchQuery = ""
+            searchSuggestions = emptyList()
+            lastRawResults = emptyList()
+            isSearching = false
+            searchError = false
+            updateSearchStates("", emptyList(), ordering, false, getIsSearchVisible())
+            return
+        }
 
         searchQuery = trimmed
         isSearchExpanded = false
 
         if (UniversalVideoParser.isHttpUrl(trimmed)) {
+            activeSearchJob?.cancel()
+            activeSearchJob = null
+            activeSearchGeneration++
+            isSearching = false
             registryManager.addSearchQuery(trimmed)
             onRegistryUpdate(registryManager.registry)
             pushToGitHub()
@@ -187,45 +288,204 @@ class SearchController(
             return
         }
 
+        // Immediately cancel any previous search before launching the new one
+        activeSearchJob?.cancel()
+        activeSearchJob = null
+        val generation = ++activeSearchGeneration
+
         setIsSearchVisible(true)
         setOverlayOrder(getOverlayOrder().filter { it != OverlayState.SEARCH } + OverlayState.SEARCH)
         if (getPlayerState() == PlayerState.FULL) setPlayerState(PlayerState.MINI)
 
-        // Clear existing results prior to new search
         val requestNav = getCurrentNav()
+        lastRawResults = emptyList()
+        searchError = false
         updateSearchStates(trimmed, emptyList(), ordering, false, true)
 
         registryManager.addSearchQuery(trimmed)
         onRegistryUpdate(registryManager.registry)
         pushToGitHub()
 
+        launchSearch(
+            query = trimmed,
+            ordering = ordering,
+            source = selectedSearchSource,
+            requestNav = requestNav,
+            generation = generation,
+            replaceStackTop = false
+        )
+    }
+
+    private fun launchSearch(
+        query: String,
+        ordering: String?,
+        source: SearchSource,
+        requestNav: NavItem,
+        generation: Long,
+        replaceStackTop: Boolean
+    ) {
+        // Fast path: serve from in-memory cache immediately with zero network I/O
+        if (source != SearchSource.ALL) {
+            val cached = getCachedSourceResults(query, ordering, source)
+            if (cached != null) {
+                applyResultsToUi(query, ordering, cached, requestNav, generation, replaceStackTop, finalizeLoading = true)
+                return
+            }
+        } else {
+            val cachedAll = ALL_SINGLE_SOURCES.mapNotNull { getCachedSourceResults(query, ordering, it) }
+            if (cachedAll.size == ALL_SINGLE_SOURCES.size) {
+                val merged = interleaveResults(cachedAll)
+                applyResultsToUi(query, ordering, merged, requestNav, generation, replaceStackTop, finalizeLoading = true)
+                return
+            }
+        }
+
         isSearching = true
         searchError = false
-        scope.launch {
+
+        activeSearchJob = scope.launch {
             try {
-                val searchResults = executeMultiSourceSearch(trimmed, ordering, selectedSearchSource)
-                val filteredResults = filterHiddenAndDisliked(searchResults)
-                lastRawResults = filteredResults
-                val finalResults = applySortAndDurationFilter(filteredResults)
-
-                val currentStack = getSearchStacks()[requestNav] ?: mutableListOf()
-                currentStack.add(NavigationController.SearchState(trimmed, finalResults, ordering))
-                getSearchStacks()[requestNav] = currentStack
-
-                if (getCurrentNav() == requestNav) {
-                    updateSearchStates(trimmed, finalResults, ordering, false, true)
+                if (source == SearchSource.ALL) {
+                    executeStreamingAllSearch(query, ordering, requestNav, generation, replaceStackTop)
+                } else {
+                    val results = executeSingleSourceSearch(query, ordering, source)
+                    if (generation != activeSearchGeneration) return@launch
+                    putCachedSourceResults(query, ordering, source, results)
+                    applyResultsToUi(query, ordering, results, requestNav, generation, replaceStackTop, finalizeLoading = true)
                 }
-                searchError = false
+            } catch (e: CancellationException) {
+                // Expected when user switches source or starts a new search; do not mutate error/UI state
+                throw e
             } catch (e: Exception) {
-                Log.e("Rupoop", "Search error", e)
-                searchError = true
+                if (generation == activeSearchGeneration) {
+                    Log.e("Rupoop", "Search error for source=$source", e)
+                    searchError = true
+                }
             } finally {
-                isSearching = false
+                if (generation == activeSearchGeneration) {
+                    isSearching = false
+                }
             }
         }
     }
 
-    private suspend fun executeMultiSourceSearch(
+    private suspend fun executeStreamingAllSearch(
+        query: String,
+        ordering: String?,
+        requestNav: NavItem,
+        generation: Long,
+        replaceStackTop: Boolean
+    ) {
+        val perSourceResults = HashMap<SearchSource, List<SearchResult>>(ALL_SINGLE_SOURCES.size)
+        val missingSources = ArrayList<SearchSource>(ALL_SINGLE_SOURCES.size)
+
+        for (src in ALL_SINGLE_SOURCES) {
+            val cached = getCachedSourceResults(query, ordering, src)
+            if (cached != null) {
+                perSourceResults[src] = cached
+            } else {
+                missingSources.add(src)
+            }
+        }
+
+        // Immediately push any cached sources so user sees results in 0ms
+        var hasDisplayedResults = false
+        var pushedStackOnce = false
+        if (perSourceResults.isNotEmpty()) {
+            val initial = interleaveResults(ALL_SINGLE_SOURCES.mapNotNull { perSourceResults[it] })
+            if (initial.isNotEmpty()) {
+                applyResultsToUi(
+                    query, ordering, initial, requestNav, generation,
+                    replaceStackTop = replaceStackTop,
+                    finalizeLoading = true
+                )
+                hasDisplayedResults = true
+                pushedStackOnce = true
+            }
+        }
+
+        if (missingSources.isEmpty()) return
+
+        coroutineScope {
+            val channel = Channel<Pair<SearchSource, List<SearchResult>>>(capacity = Channel.UNLIMITED)
+            for (src in missingSources) {
+                launch(Dispatchers.IO) {
+                    val res = try {
+                        executeSingleSourceSearch(query, ordering, src)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.e("Rupoop", "$src search error in ALL mode", e)
+                        emptyList()
+                    }
+                    channel.trySend(src to res)
+                }
+            }
+
+            repeat(missingSources.size) {
+                val (src, res) = channel.receive()
+                if (generation != activeSearchGeneration) return@coroutineScope
+                if (res.isNotEmpty()) {
+                    putCachedSourceResults(query, ordering, src, res)
+                    perSourceResults[src] = res
+
+                    val merged = interleaveResults(ALL_SINGLE_SOURCES.mapNotNull { perSourceResults[it] })
+                    val shouldReplace = replaceStackTop || pushedStackOnce
+                    applyResultsToUi(
+                        query, ordering, merged, requestNav, generation,
+                        replaceStackTop = shouldReplace,
+                        finalizeLoading = true
+                    )
+                    hasDisplayedResults = true
+                    pushedStackOnce = true
+                }
+            }
+            channel.close()
+        }
+
+        if (generation == activeSearchGeneration && !hasDisplayedResults) {
+            applyResultsToUi(
+                query, ordering, emptyList(), requestNav, generation,
+                replaceStackTop = replaceStackTop,
+                finalizeLoading = true
+            )
+        }
+    }
+
+    private fun applyResultsToUi(
+        query: String,
+        ordering: String?,
+        rawResults: List<SearchResult>,
+        requestNav: NavItem,
+        generation: Long,
+        replaceStackTop: Boolean,
+        finalizeLoading: Boolean
+    ) {
+        if (generation != activeSearchGeneration) return
+
+        val filteredResults = filterHiddenAndDisliked(rawResults)
+        lastRawResults = filteredResults
+        val finalResults = applySortAndDurationFilter(filteredResults)
+
+        val currentStack = getSearchStacks()[requestNav] ?: mutableListOf()
+        val state = NavigationController.SearchState(query, finalResults, ordering)
+        if (replaceStackTop && currentStack.isNotEmpty()) {
+            currentStack[currentStack.size - 1] = state
+        } else {
+            currentStack.add(state)
+        }
+        getSearchStacks()[requestNav] = currentStack
+
+        if (getCurrentNav() == requestNav) {
+            updateSearchStates(query, finalResults, ordering, false, true)
+        }
+        searchError = false
+        if (finalizeLoading) {
+            isSearching = false
+        }
+    }
+
+    private suspend fun executeSingleSourceSearch(
         query: String,
         ordering: String?,
         source: SearchSource
@@ -234,78 +494,51 @@ class SearchController(
             SearchSource.RUTUBE -> {
                 try {
                     RetrofitClient.api.searchVideos(query, ordering = ordering).results
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     Log.e("Rupoop", "Rutube search failed", e)
                     emptyList()
                 }
             }
-            SearchSource.VK -> {
-                VkSearchEngine.search(query)
-            }
-            SearchSource.OK -> {
-                OkSearchEngine.search(query)
-            }
-            SearchSource.LORDFILM -> {
-                LordfilmSearchEngine.search(query)
-            }
-            SearchSource.ALL -> {
-                val rutubeDeferred = scope.async(Dispatchers.IO) {
-                    try {
-                        RetrofitClient.api.searchVideos(query, ordering = ordering).results
-                    } catch (e: Exception) {
-                        Log.e("Rupoop", "Rutube search error in ALL mode", e)
-                        emptyList<SearchResult>()
-                    }
-                }
-                val vkDeferred = scope.async(Dispatchers.IO) {
-                    try {
-                        VkSearchEngine.search(query)
-                    } catch (e: Exception) {
-                        Log.e("Rupoop", "VK search error in ALL mode", e)
-                        emptyList<SearchResult>()
-                    }
-                }
-                val okDeferred = scope.async(Dispatchers.IO) {
-                    try {
-                        OkSearchEngine.search(query)
-                    } catch (e: Exception) {
-                        Log.e("Rupoop", "OK search error in ALL mode", e)
-                        emptyList<SearchResult>()
-                    }
-                }
-                val lordfilmDeferred = scope.async(Dispatchers.IO) {
-                    try {
-                        LordfilmSearchEngine.search(query)
-                    } catch (e: Exception) {
-                        Log.e("Rupoop", "Lordfilm search error in ALL mode", e)
-                        emptyList<SearchResult>()
-                    }
-                }
-
-                val rutubeRes = rutubeDeferred.await()
-                val vkRes = vkDeferred.await()
-                val okRes = okDeferred.await()
-                val lordfilmRes = lordfilmDeferred.await()
-
-                interleaveResults(listOf(rutubeRes, vkRes, okRes, lordfilmRes))
-            }
+            SearchSource.VK -> VkSearchEngine.search(query)
+            SearchSource.OK -> OkSearchEngine.search(query)
+            SearchSource.LORDFILM -> LordfilmSearchEngine.search(query)
+            SearchSource.ALL -> emptyList()
         }
     }
 
     private fun interleaveResults(lists: List<List<SearchResult>>): List<SearchResult> {
-        val result = mutableListOf<SearchResult>()
-        var index = 0
-        var added = true
-        while (added) {
-            added = false
+        if (lists.isEmpty()) return emptyList()
+        if (lists.size == 1) {
+            val single = lists[0]
+            if (single.size <= 1) return single
+            val seen = HashSet<String>(single.size * 2)
+            return single.filter { seen.add(it.videoUrl) }
+        }
+
+        var maxLen = 0
+        var totalSize = 0
+        for (list in lists) {
+            val s = list.size
+            totalSize += s
+            if (s > maxLen) maxLen = s
+        }
+        if (totalSize == 0) return emptyList()
+
+        val result = ArrayList<SearchResult>(totalSize)
+        val seenUrls = HashSet<String>(totalSize * 2)
+
+        for (index in 0 until maxLen) {
             for (list in lists) {
                 if (index < list.size) {
-                    result.add(list[index])
-                    added = true
+                    val item = list[index]
+                    if (seenUrls.add(item.videoUrl)) {
+                        result.add(item)
+                    }
                 }
             }
-            index++
         }
-        return result.distinctBy { it.videoUrl }
+        return result
     }
 }

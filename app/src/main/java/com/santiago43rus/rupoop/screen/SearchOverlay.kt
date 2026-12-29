@@ -24,10 +24,8 @@ import com.santiago43rus.rupoop.util.extractId
 fun SearchOverlay(vm: AppViewModel) {
     val listState = rememberLazyGridState()
 
-    LaunchedEffect(vm.searchResults) {
-        if (vm.searchResults.isNotEmpty()) {
-            listState.scrollToItem(0)
-        }
+    LaunchedEffect(vm.searchQuery, vm.selectedSearchSource) {
+        listState.scrollToItem(0)
     }
 
     val config = LocalConfiguration.current
@@ -136,7 +134,10 @@ fun SearchOverlay(vm: AppViewModel) {
                     horizontalArrangement = if (columns == 1) Arrangement.spacedBy(0.dp) else Arrangement.spacedBy(16.dp),
                     verticalArrangement = if (columns == 1) Arrangement.spacedBy(0.dp) else Arrangement.spacedBy(12.dp)
                 ) {
-                    items(vm.searchResults) { video ->
+                    items(
+                        items = vm.searchResults,
+                        key = { it.videoUrl }
+                    ) { video ->
                         val history =
                             vm.userRegistry.watchHistory.find { extractId(video.videoUrl) == it.videoId }
                         VideoCardItem(

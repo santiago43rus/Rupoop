@@ -3,44 +3,68 @@ package com.santiago43rus.rupoop.network
 import android.util.Log
 import com.santiago43rus.rupoop.data.Author
 import com.santiago43rus.rupoop.data.SearchResult
+import com.santiago43rus.rupoop.util.HtmlTextUtils
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.*
-import okhttp3.OkHttpClient
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import okhttp3.Request
 import java.net.URLDecoder
 import java.net.URLEncoder
-import java.util.concurrent.TimeUnit
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 import java.util.regex.Pattern
 
 object OkSearchEngine {
 
     private const val TAG = "OkSearchEngine"
-    private const val USER_AGENT =
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
+    private const val DEFAULT_OK_AVATAR = "https://ok.ru/favicon.ico"
+    private const val DATA_PROPS_MARKER = "data-props=\""
+    private const val TAG_MARKER = "<video-search-result"
 
-    private val httpClient = OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
-        .followRedirects(true)
-        .build()
+    private val UTC_ISO_FORMATTER: DateTimeFormatter =
+        DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss").withZone(ZoneOffset.UTC)
+
+    private val CARD_PATTERN: Pattern = Pattern.compile(
+        """data-movie-id=["'](\d+)["'](.*?)(?=<div[^>]+data-movie-id=|</body>|</html>)""",
+        Pattern.DOTALL or Pattern.CASE_INSENSITIVE
+    )
+    private val POSTER_DATA_SRC_PATTERN: Pattern =
+        Pattern.compile("""data-poster-src=["'](https?://[^"']+)["']""", Pattern.CASE_INSENSITIVE)
+    private val POSTER_SRC_PATTERN: Pattern =
+        Pattern.compile("""src=["'](https?://[^"']+)["']""", Pattern.CASE_INSENSITIVE)
+    private val DURATION_PATTERN: Pattern = Pattern.compile(
+        """class=["'][^"']*video-card_duration[^"']*["'][^>]*>(.*?)<""",
+        Pattern.CASE_INSENSITIVE or Pattern.DOTALL
+    )
+    private val TITLE_ATTR_PATTERN: Pattern =
+        Pattern.compile("""title=["']([^"']+)["']""", Pattern.CASE_INSENSITIVE)
+    private val TITLE_LINK_PATTERN: Pattern = Pattern.compile(
+        """class=["'][^"']*video_search_result_link[^"']*["'][^>]*>(.*?)<""",
+        Pattern.CASE_INSENSITIVE or Pattern.DOTALL
+    )
+    private val ALT_ATTR_PATTERN: Pattern =
+        Pattern.compile("""alt=["']([^"']+)["']""", Pattern.CASE_INSENSITIVE)
 
     suspend fun search(query: String): List<SearchResult> = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return@withContext emptyList()
 
-        val results = mutableListOf<SearchResult>()
-
-        try {
+        return@withContext try {
             val searchResults = searchViaOkVideoSearch(trimmed)
-            if (searchResults.isNotEmpty()) {
-                results.addAll(searchResults)
-            }
+            if (searchResults.size <= 1) searchResults else searchResults.distinctBy { it.videoUrl }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "OK search failed for query: $trimmed", e)
+            emptyList()
         }
-
-        return@withContext results.distinctBy { it.videoUrl }
     }
 
     suspend fun getAuthorVideos(authorName: String): List<SearchResult> = withContext(Dispatchers.IO) {
@@ -50,53 +74,47 @@ object OkSearchEngine {
     internal fun filterByAuthor(all: List<SearchResult>, authorName: String): List<SearchResult> {
         val matched = all.filter {
             it.author?.name?.contains(authorName, ignoreCase = true) == true ||
-            authorName.contains(it.author?.name ?: "", ignoreCase = true)
+                authorName.contains(it.author?.name ?: "", ignoreCase = true)
         }
         return if (matched.isNotEmpty()) matched else all
     }
 
-    private fun searchViaOkVideoSearch(query: String): List<SearchResult> {
-        val encodedQuery = URLEncoder.encode(query, "UTF-8")
+    private suspend fun searchViaOkVideoSearch(query: String): List<SearchResult> {
+        val encodedQuery = withContext(Dispatchers.IO) { URLEncoder.encode(query, "UTF-8") }
         val url = "https://ok.ru/video/search?st.v.sq=$encodedQuery"
 
         val request = Request.Builder()
             .url(url)
-            .header("User-Agent", USER_AGENT)
+            .header("User-Agent", SearchHttpClient.DESKTOP_USER_AGENT)
             .header("Accept-Language", "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7")
             .build()
 
-        val response = httpClient.newCall(request).execute()
-        if (!response.isSuccessful) return emptyList()
-        val html = response.body.string()
-        return parseSearchHtml(html)
+        val response = SearchHttpClient.baseClient.fetchTextCancellable(request)
+        if (!response.isSuccessful || response.body.isEmpty()) return emptyList()
+        return parseSearchHtml(response.body)
     }
 
     internal fun parseSearchHtml(html: String): List<SearchResult> {
-        val list = mutableListOf<SearchResult>()
+        if (html.isEmpty()) return emptyList()
+        val list = ArrayList<SearchResult>(24)
 
         // 1. Extract and parse data-props from <video-search-result data-props="...">
-        val tagMarker = "<video-search-result"
-        val tagStart = html.indexOf(tagMarker)
+        val tagStart = html.indexOf(TAG_MARKER)
         if (tagStart != -1) {
             try {
-                val propsMarker = "data-props=\""
-                val propsStart = html.indexOf(propsMarker, tagStart)
+                val propsStart = html.indexOf(DATA_PROPS_MARKER, tagStart)
                 if (propsStart != -1) {
-                    val jsonStart = propsStart + propsMarker.length
-                    val endIdx = html.indexOf("\"", jsonStart)
+                    val jsonStart = propsStart + DATA_PROPS_MARKER.length
+                    val endIdx = html.indexOf('"', jsonStart)
                     if (endIdx > jsonStart) {
                         val rawJson = html.substring(jsonStart, endIdx)
-                        val cleanJson = rawJson.replace("&quot;", "\"")
-                            .replace("&amp;", "&")
-                            .replace("&#39;", "'")
-                            .replace("&lt;", "<")
-                            .replace("&gt;", ">")
+                        val cleanJson = HtmlTextUtils.decodeEntitiesOnly(rawJson)
 
                         val root = RetrofitClient.json.parseToJsonElement(cleanJson).jsonObject
-                        val videosObj = root["videos"]?.jsonObject
-                        val items = videosObj?.get("list")?.jsonArray
+                        val items = root["videos"]?.jsonObject?.get("list")?.jsonArray
 
                         if (items != null) {
+                            list.ensureCapacity(items.size)
                             for (itemElem in items) {
                                 val item = itemElem.jsonObject
                                 val movie = item["movie"]?.jsonObject
@@ -104,42 +122,24 @@ object OkSearchEngine {
                                     ?: item["id"]?.jsonPrimitive?.contentOrNull ?: continue
 
                                 val rawTitle = movie?.get("title")?.jsonPrimitive?.contentOrNull
-                                    ?: item["name"]?.jsonPrimitive?.contentOrNull ?: ""
-                                val title = try {
-                                    URLDecoder.decode(rawTitle, "UTF-8")
-                                } catch (_: Exception) {
-                                    rawTitle
-                                }
-
+                                    ?: item["name"]?.jsonPrimitive?.contentOrNull ?: continue
+                                val title = decodeUrlIfNeeded(rawTitle)
                                 if (title.isBlank()) continue
 
-                                val rawThumb = movie?.get("thumbnail")?.jsonObject?.get("big")?.jsonPrimitive?.contentOrNull
-                                    ?: movie?.get("thumbnail")?.jsonObject?.get("small")?.jsonPrimitive?.contentOrNull
+                                val thumbObj = movie?.get("thumbnail")?.jsonObject
+                                val rawThumb = thumbObj?.get("big")?.jsonPrimitive?.contentOrNull
+                                    ?: thumbObj?.get("small")?.jsonPrimitive?.contentOrNull
                                     ?: item["imageUrl"]?.jsonPrimitive?.contentOrNull
+                                val thumb = normalizeUrlOrNull(rawThumb)
 
-                                val thumb = when {
-                                    rawThumb.isNullOrBlank() -> null
-                                    rawThumb.startsWith("//") -> "https:$rawThumb"
-                                    !rawThumb.startsWith("http") -> "https://$rawThumb"
-                                    else -> rawThumb
-                                }
-
-                                val durMs = movie?.get("duration")?.jsonPrimitive?.longOrNull
-                                val durSec = durMs?.div(1000)?.toInt()
+                                val durSec = movie?.get("duration")?.jsonPrimitive?.longOrNull
+                                    ?.div(1000L)?.toInt()
 
                                 val totalViews = movie?.get("totalViews")?.jsonPrimitive?.intOrNull
                                     ?: item["viewsCount"]?.jsonPrimitive?.intOrNull
-                                val createdMs = movie?.get("createdMs")?.jsonPrimitive?.longOrNull
 
-                                val createdTs = createdMs?.let { ms ->
-                                    try {
-                                        val sdf = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", java.util.Locale.US)
-                                        sdf.timeZone = java.util.TimeZone.getTimeZone("UTC")
-                                        sdf.format(java.util.Date(ms))
-                                    } catch (_: Exception) {
-                                        null
-                                    }
-                                }
+                                val createdMs = movie?.get("createdMs")?.jsonPrimitive?.longOrNull
+                                val createdTs = createdMs?.let { formatUtcIso(it) }
 
                                 val ownerObj = item["owner"]?.jsonObject
                                 val userObj = ownerObj?.get("user")?.jsonObject
@@ -148,32 +148,27 @@ object OkSearchEngine {
                                     ?: groupObj?.get("name")?.jsonPrimitive?.contentOrNull
                                     ?: "Одноклассники"
 
-                                val rawAvatar = userObj?.get("picAvatar")?.jsonPrimitive?.contentOrNull
-                                    ?: userObj?.get("picUrl")?.jsonPrimitive?.contentOrNull
-                                    ?: userObj?.get("avatar")?.jsonPrimitive?.contentOrNull
-                                    ?: userObj?.get("photo")?.jsonPrimitive?.contentOrNull
-                                    ?: userObj?.get("pic128x128")?.jsonPrimitive?.contentOrNull
-                                    ?: userObj?.get("pic640x640")?.jsonPrimitive?.contentOrNull
-                                    ?: groupObj?.get("picAvatar")?.jsonPrimitive?.contentOrNull
-                                    ?: groupObj?.get("picUrl")?.jsonPrimitive?.contentOrNull
-                                    ?: groupObj?.get("iconUrl")?.jsonPrimitive?.contentOrNull
-                                    ?: groupObj?.get("avatar")?.jsonPrimitive?.contentOrNull
-                                    ?: groupObj?.get("photo")?.jsonPrimitive?.contentOrNull
-                                    ?: groupObj?.get("pic128x128")?.jsonPrimitive?.contentOrNull
-                                    ?: groupObj?.get("pic640x640")?.jsonPrimitive?.contentOrNull
-
-                                val authorAvatar = when {
-                                    rawAvatar.isNullOrBlank() -> "https://ok.ru/favicon.ico"
-                                    rawAvatar.startsWith("//") -> "https:$rawAvatar"
-                                    !rawAvatar.startsWith("http") -> "https://$rawAvatar"
-                                    else -> rawAvatar
+                                val rawAvatar = userObj?.let { obj ->
+                                    obj["picAvatar"]?.jsonPrimitive?.contentOrNull
+                                        ?: obj["picUrl"]?.jsonPrimitive?.contentOrNull
+                                        ?: obj["avatar"]?.jsonPrimitive?.contentOrNull
+                                        ?: obj["photo"]?.jsonPrimitive?.contentOrNull
+                                        ?: obj["pic128x128"]?.jsonPrimitive?.contentOrNull
+                                        ?: obj["pic640x640"]?.jsonPrimitive?.contentOrNull
+                                } ?: groupObj?.let { obj ->
+                                    obj["picAvatar"]?.jsonPrimitive?.contentOrNull
+                                        ?: obj["picUrl"]?.jsonPrimitive?.contentOrNull
+                                        ?: obj["iconUrl"]?.jsonPrimitive?.contentOrNull
+                                        ?: obj["avatar"]?.jsonPrimitive?.contentOrNull
+                                        ?: obj["photo"]?.jsonPrimitive?.contentOrNull
+                                        ?: obj["pic128x128"]?.jsonPrimitive?.contentOrNull
+                                        ?: obj["pic640x640"]?.jsonPrimitive?.contentOrNull
                                 }
-
-                                val videoUrl = "https://ok.ru/video/$id"
+                                val authorAvatar = normalizeUrlOrNull(rawAvatar) ?: DEFAULT_OK_AVATAR
 
                                 list.add(
                                     SearchResult(
-                                        videoUrl = videoUrl,
+                                        videoUrl = "https://ok.ru/video/$id",
                                         title = title,
                                         thumbnailUrl = thumb,
                                         author = Author(name = authorName, avatarUrl = authorAvatar, platform = "OK"),
@@ -194,44 +189,37 @@ object OkSearchEngine {
 
         // 2. Fallback regex if data-props layout was changed
         if (list.isEmpty()) {
-            val cardPattern = Pattern.compile(
-                """data-movie-id=["'](\d+)["'](.*?)(?=<div[^>]+data-movie-id=|</body>|</html>)""",
-                Pattern.DOTALL or Pattern.CASE_INSENSITIVE
-            )
-            val matcher = cardPattern.matcher(html)
-            val seenIds = mutableSetOf<String>()
+            val matcher = CARD_PATTERN.matcher(html)
+            val seenIds = HashSet<String>(32)
 
             while (matcher.find()) {
                 val movieId = matcher.group(1) ?: continue
                 if (!seenIds.add(movieId)) continue
 
                 val block = matcher.group(2) ?: ""
-                val poster = extractRegex(block, """data-poster-src=["'](https?://[^"']+)["']""")
-                    ?: extractRegex(block, """src=["'](https?://[^"']+)["']""")
-                    ?.replace("&amp;", "&")
-
-                val durationText = extractRegex(block, """class=["'][^"']*video-card_duration[^"']*["'][^>]*>(.*?)<""")
-                val durationSec = parseDurationSeconds(durationText)
-
-                var rawTitle = extractRegex(block, """title=["']([^"']+)["']""")
-                    ?: extractRegex(block, """class=["'][^"']*video_search_result_link[^"']*["'][^>]*>(.*?)<""")
-                    ?: extractRegex(block, """alt=["']([^"']+)["']""")
-                    ?: "Видео Одноклассники"
-
-                if (rawTitle.contains("%")) {
-                    try {
-                        rawTitle = URLDecoder.decode(rawTitle, "UTF-8")
-                    } catch (_: Exception) {}
+                val posterRaw = matchFirst(POSTER_DATA_SRC_PATTERN, block)
+                    ?: matchFirst(POSTER_SRC_PATTERN, block)
+                val poster = if (posterRaw != null && posterRaw.indexOf("&amp;") >= 0) {
+                    posterRaw.replace("&amp;", "&")
+                } else {
+                    posterRaw
                 }
 
-                val title = unescapeHtml(rawTitle).trim()
-                if (title.isBlank()) continue
+                val durationText = matchFirst(DURATION_PATTERN, block)
+                val durationSec = HtmlTextUtils.parseDurationSeconds(durationText)
 
-                val videoUrl = "https://ok.ru/video/$movieId"
+                var rawTitle = matchFirst(TITLE_ATTR_PATTERN, block)
+                    ?: matchFirst(TITLE_LINK_PATTERN, block)
+                    ?: matchFirst(ALT_ATTR_PATTERN, block)
+                    ?: "Видео Одноклассники"
+
+                rawTitle = decodeUrlIfNeeded(rawTitle)
+                val title = HtmlTextUtils.unescapeHtml(rawTitle)
+                if (title.isBlank()) continue
 
                 list.add(
                     SearchResult(
-                        videoUrl = videoUrl,
+                        videoUrl = "https://ok.ru/video/$movieId",
                         title = title,
                         thumbnailUrl = poster,
                         author = Author(name = "Одноклассники", platform = "OK"),
@@ -244,35 +232,32 @@ object OkSearchEngine {
         return list
     }
 
-    private fun parseDurationSeconds(text: String?): Int? {
-        if (text.isNullOrBlank()) return null
-        val clean = text.trim()
-        val parts = clean.split(":")
+    private fun decodeUrlIfNeeded(raw: String): String {
+        if (raw.indexOf('%') < 0) return raw
         return try {
-            when (parts.size) {
-                2 -> parts[0].toInt() * 60 + parts[1].toInt()
-                3 -> parts[0].toInt() * 3600 + parts[1].toInt() * 60 + parts[2].toInt()
-                else -> null
-            }
+            URLDecoder.decode(raw, "UTF-8")
         } catch (_: Exception) {
-            null
+            raw
         }
     }
 
-    private fun extractRegex(input: String, regex: String): String? {
-        val pattern = Pattern.compile(regex, Pattern.CASE_INSENSITIVE or Pattern.DOTALL)
-        val matcher = pattern.matcher(input)
-        return if (matcher.find()) matcher.group(1) else null
+    private fun normalizeUrlOrNull(raw: String?): String? {
+        if (raw.isNullOrBlank()) return null
+        return when {
+            raw.startsWith("http://") || raw.startsWith("https://") -> raw
+            raw.startsWith("//") -> "https:$raw"
+            else -> "https://$raw"
+        }
     }
 
-    private fun unescapeHtml(input: String): String {
-        return input.replace("<[^>]*>".toRegex(), "")
-            .replace("&quot;", "\"")
-            .replace("&amp;", "&")
-            .replace("&lt;", "<")
-            .replace("&gt;", ">")
-            .replace("&nbsp;", " ")
-            .replace("&#39;", "'")
-            .trim()
+    private fun formatUtcIso(epochMs: Long): String? = try {
+        UTC_ISO_FORMATTER.format(Instant.ofEpochMilli(epochMs))
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun matchFirst(pattern: Pattern, input: String): String? {
+        val matcher = pattern.matcher(input)
+        return if (matcher.find()) matcher.group(1) else null
     }
 }

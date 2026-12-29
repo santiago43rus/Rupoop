@@ -82,7 +82,7 @@ fun TvSearchScreen(
     val searchFocusRequester = remember { FocusRequester() }
 
     val pageSize = 12
-    var currentPage by remember(searchResults) { mutableIntStateOf(1) }
+    var currentPage by remember(searchQuery, selectedSearchSource) { mutableIntStateOf(1) }
     val totalPages = remember(searchResults) {
         if (searchResults.isEmpty()) 1 else ((searchResults.size + pageSize - 1) / pageSize)
     }
@@ -256,9 +256,6 @@ fun TvSearchScreen(
                 Surface(
                     onClick = {
                         onSearchSourceSelect(source)
-                        if (textFieldValue.text.isNotBlank()) {
-                            onPerformSearch(textFieldValue.text)
-                        }
                     },
                     shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(8.dp)),
                     colors = ClickableSurfaceDefaults.colors(

@@ -1,28 +1,37 @@
 package com.santiago43rus.rupoop.parser
 
 import android.util.Log
+import com.santiago43rus.rupoop.network.SearchHttpClient
+import com.santiago43rus.rupoop.network.fetchTextCancellable
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.FormBody
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.concurrent.TimeUnit
+import java.util.concurrent.ConcurrentHashMap
 import java.util.regex.Pattern
 
 object OkVideoParser {
 
     private const val TAG = "OkVideoParser"
-    private const val USER_AGENT =
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
+    private const val USER_AGENT = SearchHttpClient.DESKTOP_USER_AGENT
 
-    private val httpClient = OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
-        .followRedirects(true)
-        .followSslRedirects(true)
-        .build()
+    private val VIDEO_ID_PATTERN =
+        Pattern.compile("""(?:video|videoembed|live|movie)(?:/c|/)?(\d+)""", Pattern.CASE_INSENSITIVE)
+    private val MID_PARAM_PATTERN = Pattern.compile("""[?&](?:mid|st\.id|id)=(\d+)""")
+    private val DATA_OPTIONS_PATTERNS = listOf(
+        Pattern.compile("""data-(?:options|movie-options|player-options|video-options)=["']([^"']+)["']""", Pattern.CASE_INSENSITIVE),
+        Pattern.compile("""data-options=["'](\{.*?\})["']""", Pattern.CASE_INSENSITIVE or Pattern.DOTALL),
+        Pattern.compile("""(?:data-options|videoOptions|okVideoOptions)\s*[:=]\s*(\{.*?\})(?:;|\n|</script>)""", Pattern.CASE_INSENSITIVE or Pattern.DOTALL)
+    )
+    private val patternCache = ConcurrentHashMap<String, Pattern>()
+
+    private fun cachedPattern(regex: String, flags: Int): Pattern {
+        val key = "$flags:$regex"
+        return patternCache.computeIfAbsent(key) { Pattern.compile(regex, flags) }
+    }
 
     fun isOkUrl(url: String): Boolean {
         val lower = url.lowercase()
@@ -31,13 +40,11 @@ object OkVideoParser {
 
     fun extractOkVideoId(url: String): String? {
         val clean = url.trim()
-        val pattern = Pattern.compile("""(?:video|videoembed|live|movie)(?:/c|/)?(\d+)""", Pattern.CASE_INSENSITIVE)
-        val matcher = pattern.matcher(clean)
+        val matcher = VIDEO_ID_PATTERN.matcher(clean)
         if (matcher.find()) {
             return matcher.group(1)
         }
-        val midPattern = Pattern.compile("""[?&](?:mid|st\.id|id)=(\d+)""")
-        val midMatcher = midPattern.matcher(clean)
+        val midMatcher = MID_PARAM_PATTERN.matcher(clean)
         if (midMatcher.find()) {
             return midMatcher.group(1)
         }
@@ -66,6 +73,8 @@ object OkVideoParser {
 
             Log.w(TAG, "All OK.ru parsing methods failed for $url")
             null
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Error parsing OK.ru video: $url", e)
             null
@@ -82,9 +91,9 @@ object OkVideoParser {
                 .header("Referer", "https://ok.ru/")
                 .build()
 
-            val response = httpClient.newCall(request).execute()
-            if (!response.isSuccessful) return null
-            val html = response.body.string()
+            val response = SearchHttpClient.parserClient.fetchTextCancellable(request)
+            if (!response.isSuccessful || response.body.isEmpty()) return null
+            val html = response.body
 
             // 1. Direct search for hlsManifestUrl in unescaped HTML
             val unescapedHtml = unescapeAll(html)
@@ -117,13 +126,7 @@ object OkVideoParser {
             }
 
             // 2. Try to extract data-options attribute
-            val dataOptionsPatterns = listOf(
-                Pattern.compile("""data-(?:options|movie-options|player-options|video-options)=["']([^"']+)["']""", Pattern.CASE_INSENSITIVE),
-                Pattern.compile("""data-options=["'](\{.*?\})["']""", Pattern.CASE_INSENSITIVE or Pattern.DOTALL),
-                Pattern.compile("""(?:data-options|videoOptions|okVideoOptions)\s*[:=]\s*(\{.*?\})(?:;|\n|</script>)""", Pattern.CASE_INSENSITIVE or Pattern.DOTALL)
-            )
-
-            for (p in dataOptionsPatterns) {
+            for (p in DATA_OPTIONS_PATTERNS) {
                 val matcher = p.matcher(html)
                 while (matcher.find()) {
                     val rawAttr = matcher.group(1) ?: continue
@@ -170,6 +173,8 @@ object OkVideoParser {
             }
 
             null
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.w(TAG, "fetchFromEmbedHtml failed for $targetUrl", e)
             null
@@ -191,11 +196,13 @@ object OkVideoParser {
                 .post(formBody)
                 .build()
 
-            val response = httpClient.newCall(request).execute()
-            if (!response.isSuccessful) return null
-            val body = response.body.string()
+            val response = SearchHttpClient.parserClient.fetchTextCancellable(request)
+            if (!response.isSuccessful || response.body.isEmpty()) return null
+            val body = response.body
 
             parseOkDataOptionsJson(unescapeAll(body), originalUrl)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.w(TAG, "fetchFromMetadataApi failed for $videoId", e)
             null
@@ -359,7 +366,7 @@ object OkVideoParser {
     }
 
     private fun extractMetaContent(html: String, property: String): String? {
-        val pattern = Pattern.compile(
+        val pattern = cachedPattern(
             """<meta\s+[^>]*property=["']${Pattern.quote(property)}["'][^>]*content=["']([^"']*)["']""",
             Pattern.CASE_INSENSITIVE
         )
@@ -369,7 +376,7 @@ object OkVideoParser {
     }
 
     private fun extractTagContent(html: String, tag: String): String? {
-        val pattern = Pattern.compile(
+        val pattern = cachedPattern(
             """<$tag[^>]*>(.*?)</$tag>""",
             Pattern.CASE_INSENSITIVE or Pattern.DOTALL
         )
@@ -378,7 +385,7 @@ object OkVideoParser {
     }
 
     private fun extractRegex(html: String, regex: String): String? {
-        val pattern = Pattern.compile(regex, Pattern.CASE_INSENSITIVE)
+        val pattern = cachedPattern(regex, Pattern.CASE_INSENSITIVE)
         val matcher = pattern.matcher(html)
         return if (matcher.find()) matcher.group(1) else null
     }

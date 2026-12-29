@@ -3,7 +3,6 @@ package com.santiago43rus.rupoop.network
 import com.jakewharton.retrofit2.converter.kotlinx.serialization.asConverterFactory
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
 import retrofit2.Retrofit
 import com.santiago43rus.rupoop.BuildConfig
 
@@ -13,10 +12,9 @@ object RetrofitClient {
         coerceInputValues = true
     }
 
-    private const val DESKTOP_USER_AGENT =
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
+    private const val DESKTOP_USER_AGENT = SearchHttpClient.DESKTOP_USER_AGENT
 
-    private val okHttpClient = OkHttpClient.Builder()
+    private val okHttpClient = SearchHttpClient.baseClient.newBuilder()
         .addInterceptor { chain ->
             val request = chain.request().newBuilder()
                 .header("User-Agent", "Rupoop-App")
@@ -25,7 +23,7 @@ object RetrofitClient {
         }
         .build()
 
-    private val rutubeHttpClient = OkHttpClient.Builder()
+    private val rutubeHttpClient = SearchHttpClient.baseClient.newBuilder()
         .addInterceptor { chain ->
             val request = chain.request().newBuilder()
                 .header("User-Agent", DESKTOP_USER_AGENT)
