@@ -55,6 +55,7 @@
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
 
+            <!-- Перехват ссылок Rutube (включая мобильные и www поддомены) -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -62,9 +63,50 @@
                 <data android:scheme="http" />
                 <data android:scheme="https" />
                 <data android:host="rutube.ru" />
+                <data android:host="m.rutube.ru" />
+                <data android:host="www.rutube.ru" />
+            </intent-filter>
+
+            <!-- Перехват ссылок VK и экосистемы -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="http" />
+                <data android:scheme="https" />
                 <data android:host="vk.com" />
+                <data android:host="m.vk.com" />
+                <data android:host="www.vk.com" />
                 <data android:host="vk.ru" />
+                <data android:host="m.vk.ru" />
+                <data android:host="www.vk.ru" />
                 <data android:host="vkvideo.ru" />
+                <data android:host="m.vkvideo.ru" />
+                <data android:host="www.vkvideo.ru" />
+                <data android:host="vksport.vk.com" />
+                <data android:host="vkclips.ru" />
+                <data android:host="www.vkclips.ru" />
+                <data android:host="multiqr.ru" />
+                <data android:host="www.multiqr.ru" />
+                <data android:host="vk.cc" />
+            </intent-filter>
+
+            <!-- Перехват ссылок Одноклассники (/video/, /live/, /videoembed/) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="http" />
+                <data android:scheme="https" />
+                <data android:host="ok.ru" />
+                <data android:host="m.ok.ru" />
+                <data android:host="www.ok.ru" />
+                <data android:host="odnoklassniki.ru" />
+                <data android:host="m.odnoklassniki.ru" />
+                <data android:host="www.odnoklassniki.ru" />
+                <data android:pathPrefix="/video/" />
+                <data android:pathPrefix="/live/" />
+                <data android:pathPrefix="/videoembed/" />
             </intent-filter>
 
             <!-- Сопряжение по ссылке из QR (штатная камера телефона) -->

@@ -237,6 +237,9 @@ class DownloadService : Service() {
         val quality = intent.getStringExtra("QUALITY") ?: "1080"
         val isAudioTrack = intent.getBooleanExtra("IS_AUDIO", false)
         val thumbnailUrl = intent.getStringExtra("THUMBNAIL_URL")
+        val headerKeys = intent.getStringArrayListExtra("HEADERS_KEYS") ?: arrayListOf()
+        val headerValues = intent.getStringArrayListExtra("HEADERS_VALUES") ?: arrayListOf()
+        val headersMap = headerKeys.zip(headerValues).toMap()
 
         if (requestedVideoId.isNotEmpty()) {
             val uploadId = generateUploadId(requestedVideoId, isAudioTrack)
@@ -260,7 +263,7 @@ class DownloadService : Service() {
                 status = DownloadStatus.PENDING
             ))
 
-            val task = DownloadTask(this, uploadId, url, title, quality, isAudioTrack, thumbnailUrl)
+            val task = DownloadTask(this, uploadId, url, title, quality, isAudioTrack, thumbnailUrl, headersMap)
             activeTasks[uploadId] = task
 
             val showNotif = com.santiago43rus.rupoop.data.SettingsManager(this).showDownloadNotifications

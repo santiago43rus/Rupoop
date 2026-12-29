@@ -258,7 +258,7 @@ fun TvPlayerScreen(
             )
         }
 
-        // Диалог настроек качества и скорости видео
+        // Диалог настроек качества, озвучки и скорости видео
         if (showSettingsDialog) {
             TvVideoSettingsDialog(
                 exoPlayer = exoPlayer,
@@ -268,7 +268,10 @@ fun TvPlayerScreen(
                     showSettingsDialog = false
                     showControls = true
                     scheduleAutoHide()
-                }
+                },
+                externalAudioTracks = audioTracks,
+                selectedExternalAudioTrackId = selectedAudioTrackId,
+                onExternalAudioTrackSelected = onAudioTrackSelect
             )
         }
 

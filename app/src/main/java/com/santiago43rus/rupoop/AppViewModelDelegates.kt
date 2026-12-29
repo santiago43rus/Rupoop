@@ -210,8 +210,18 @@ var AppViewModel.selectedSearchSource: com.santiago43rus.rupoop.data.SearchSourc
     get() = searchController.selectedSearchSource
     set(value) { searchController.selectedSearchSource = value }
 
+var AppViewModel.selectedSearchSortOption: com.santiago43rus.rupoop.data.SearchSortOption
+    get() = searchController.selectedSortOption
+    set(value) { searchController.selectedSortOption = value }
+
+var AppViewModel.selectedSearchDurationFilter: com.santiago43rus.rupoop.data.SearchDurationFilter
+    get() = searchController.selectedDurationFilter
+    set(value) { searchController.selectedDurationFilter = value }
+
 fun AppViewModel.updateSearchQuery(query: String) = searchController.updateSearchQuery(query)
 fun AppViewModel.selectSearchSource(source: com.santiago43rus.rupoop.data.SearchSource) = searchController.selectSearchSource(source)
+fun AppViewModel.selectSearchSortOption(option: com.santiago43rus.rupoop.data.SearchSortOption) = searchController.selectSortOption(option)
+fun AppViewModel.selectSearchDurationFilter(filter: com.santiago43rus.rupoop.data.SearchDurationFilter) = searchController.selectDurationFilter(filter)
 @UnstableApi
 fun AppViewModel.performSearch(query: String, ordering: String? = searchSortOrder) = searchController.performSearch(query, ordering)
 

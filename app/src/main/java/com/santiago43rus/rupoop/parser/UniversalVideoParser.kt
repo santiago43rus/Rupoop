@@ -19,11 +19,18 @@ object UniversalVideoParser {
         val trimmed = queryOrUrl.trim()
         if (trimmed.isEmpty() || trimmed.contains(" ")) return false
         if (trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)) return true
-        if (trimmed.startsWith("vk.com/", ignoreCase = true) || trimmed.startsWith("vk.ru/", ignoreCase = true) || trimmed.startsWith("vkvideo.ru/", ignoreCase = true)) return true
-        if (trimmed.startsWith("rutube.ru/", ignoreCase = true)) return true
-        if (trimmed.startsWith("ok.ru/", ignoreCase = true) || trimmed.startsWith("odnoklassniki.ru/", ignoreCase = true) || trimmed.startsWith("m.ok.ru/", ignoreCase = true)) return true
-        if (trimmed.startsWith("dzen.ru/", ignoreCase = true) || trimmed.startsWith("yandex.ru/", ignoreCase = true)) return true
-        if (trimmed.startsWith("jut.su/", ignoreCase = true) || trimmed.startsWith("animego.", ignoreCase = true)) return true
+        val lower = trimmed.lowercase()
+        val knownPrefixes = listOf(
+            "vk.com/", "m.vk.com/", "www.vk.com/", "vksport.vk.com/",
+            "vk.ru/", "m.vk.ru/", "www.vk.ru/",
+            "vkvideo.ru/", "m.vkvideo.ru/", "www.vkvideo.ru/",
+            "vkclips.ru/", "www.vkclips.ru/", "multiqr.ru/", "www.multiqr.ru/", "vk.cc/",
+            "rutube.ru/", "m.rutube.ru/", "www.rutube.ru/",
+            "ok.ru/", "m.ok.ru/", "www.ok.ru/",
+            "odnoklassniki.ru/", "m.odnoklassniki.ru/", "www.odnoklassniki.ru/",
+            "dzen.ru/", "yandex.ru/", "jut.su/", "animego."
+        )
+        if (knownPrefixes.any { lower.startsWith(it) }) return true
 
         return DOMAIN_URL_PATTERN.matcher(trimmed).matches()
     }
@@ -55,7 +62,11 @@ object UniversalVideoParser {
         return clean.endsWith(".m3u8") || clean.endsWith(".mp4") || clean.endsWith(".mkv") || clean.endsWith(".webm")
     }
 
-    suspend fun parse(rawUrl: String, extraHeaders: Map<String, String> = emptyMap()): ParsedVideo? = withContext(Dispatchers.IO) {
+    suspend fun parse(
+        rawUrl: String,
+        extraHeaders: Map<String, String> = emptyMap(),
+        ageConfirmed: Boolean = false
+    ): ParsedVideo? = withContext(Dispatchers.IO) {
         var url = rawUrl.trim()
         if (!url.startsWith("http://") && !url.startsWith("https://")) {
             url = "https://$url"
@@ -101,7 +112,7 @@ object UniversalVideoParser {
 
             // 3. VK video link
             if (VkVideoParser.isVkUrl(url)) {
-                val vkResult = VkVideoParser.parse(url)
+                val vkResult = VkVideoParser.parse(url, ageConfirmed = ageConfirmed)
                 if (vkResult != null) {
                     return@withContext vkResult
                 }

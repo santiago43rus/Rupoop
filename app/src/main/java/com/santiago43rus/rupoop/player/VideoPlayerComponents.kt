@@ -101,7 +101,10 @@ fun CustomVideoPlayer(
     moreVideosDragOffsetState: MutableState<Float> = remember { mutableStateOf(0f) },
     isExpandingToFullscreen: Boolean = false,
     onRequestPip: (() -> Unit)? = null,
-    onZoomedChange: (Boolean) -> Unit = {}
+    onZoomedChange: (Boolean) -> Unit = {},
+    externalAudioTracks: List<com.santiago43rus.rupoop.parser.AudioTrackSource> = emptyList(),
+    selectedExternalAudioTrackId: String? = null,
+    onExternalAudioTrackSelected: ((com.santiago43rus.rupoop.parser.AudioTrackSource) -> Unit)? = null
 ) {
     val showControlsState = remember { mutableStateOf(true) }
     var showControls by showControlsState
@@ -850,7 +853,10 @@ fun CustomVideoPlayer(
                 if (!isFastForwarding && !isSpeedLocked) {
                     exoPlayer.playbackParameters = PlaybackParameters(newSpeed)
                 }
-            }
+            },
+            externalAudioTracks = externalAudioTracks,
+            selectedExternalAudioTrackId = selectedExternalAudioTrackId,
+            onExternalAudioTrackSelected = onExternalAudioTrackSelected
         )
     }
 }

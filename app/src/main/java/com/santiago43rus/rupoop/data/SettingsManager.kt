@@ -86,6 +86,14 @@ class SettingsManager(context: Context) {
         get() = prefs.getBoolean("pip_enabled", true)
         set(value) = prefs.edit { putBoolean("pip_enabled", value) }
 
+    var preferredAudioLanguage: String
+        get() = prefs.getString("preferred_audio_language", "ru") ?: "ru"
+        set(value) = prefs.edit { putString("preferred_audio_language", value) }
+
+    var ageVerified18Plus: Boolean
+        get() = prefs.getBoolean("age_verified_18_plus", false)
+        set(value) = prefs.edit { putBoolean("age_verified_18_plus", value) }
+
     var appSettingsUpdatedAt: Long
         get() = prefs.getLong("app_settings_updated_at", 0L)
         set(value) = prefs.edit { putLong("app_settings_updated_at", value) }
@@ -114,6 +122,7 @@ class SettingsManager(context: Context) {
             showDownloadNotifications = showDownloadNotifications,
             isEasterEggUnlocked = isEasterEggUnlocked,
             pipEnabled = pipEnabled,
+            preferredAudioLanguage = preferredAudioLanguage,
             updatedAt = appSettingsUpdatedAt
         )
     }
@@ -132,6 +141,7 @@ class SettingsManager(context: Context) {
         showDownloadNotifications = appSettings.showDownloadNotifications
         isEasterEggUnlocked = appSettings.isEasterEggUnlocked || isEasterEggUnlocked
         pipEnabled = appSettings.pipEnabled
+        preferredAudioLanguage = appSettings.preferredAudioLanguage
         appSettingsUpdatedAt = maxOf(appSettingsUpdatedAt, appSettings.updatedAt)
     }
 

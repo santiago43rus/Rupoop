@@ -4,18 +4,23 @@
     android:height="180dp"
     android:viewportWidth="320"
     android:viewportHeight="180">
-    <!-- Фоновый градиент / прямоугольник -->
+    <!-- Тёмный фон в фирменной палитре -->
     <path
-        android:fillColor="#1A1C1E"
+        android:fillColor="#111216"
         android:pathData="M0,0h320v180h-320z" />
 
-    <!-- Акцентный круг на фоне -->
+    <!-- Декоративный акцентный круг -->
     <path
-        android:fillColor="#332B5B84"
-        android:pathData="M160,90m-70,0a70,70 0,1,1 140,0a70,70 0,1,1 -140,0" />
+        android:fillColor="#26E50914"
+        android:pathData="M160,90m-72,0a72,72 0,1,1 144,0a72,72 0,1,1 -144,0" />
 
-    <!-- Иконка Play / логотипа по центру -->
+    <!-- Скруглённый красный значок плеера -->
     <path
-        android:fillColor="#58A6FF"
-        android:pathData="M145,70 L185,90 L145,110 Z" />
+        android:fillColor="#E50914"
+        android:pathData="M112,56h96c11,0 20,9 20,20v28c0,11 -9,20 -20,20h-96c-11,0 -20,-9 -20,-20v-28c0,-11 9,-20 20,-20z" />
+
+    <!-- Белый треугольник Play -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M148,72 L182,90 L148,108 Z" />
 </vector>

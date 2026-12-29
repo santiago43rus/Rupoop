@@ -218,8 +218,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     val currentEpisodeIndex: Int get() = playbackController.currentEpisodeIndex
     val availableAudioTracks: List<com.santiago43rus.rupoop.parser.AudioTrackSource> get() = playbackController.availableAudioTracks
     val selectedAudioTrackId: String? get() = playbackController.selectedAudioTrackId
+    val pendingAgeGateVideo: SearchResult? get() = playbackController.pendingAgeGateVideo
     fun playEpisode(index: Int) = playbackController.playEpisode(index)
     fun selectAudioTrack(track: com.santiago43rus.rupoop.parser.AudioTrackSource) = playbackController.selectAudioTrack(track)
+    fun confirmAgeGateAndPlay() = playbackController.confirmAgeGateAndPlay()
+    fun dismissAgeGate() = playbackController.dismissAgeGate()
+    fun applyPreferredAudioLanguage(lang: String) = playbackController.applyPreferredAudioLanguage(lang)
 
     fun syncPlaybackService() {
         playbackController.syncPlaybackService()
@@ -289,7 +293,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         playVideo(video, null)
     }
 
-    fun startDownload(video: SearchResult, isAudio: Boolean = false) {
+    fun startDownload(
+        video: SearchResult,
+        isAudio: Boolean = false,
+        qualityOverride: String? = null,
+        streamUrlOverride: String? = null,
+        headersOverride: Map<String, String> = emptyMap()
+    ) {
         viewModelScope.launch {
             if (!isNetworkAvailable(context)) {
                 _snackbarMessage.emit("Нет подключения к интернету")
@@ -302,8 +312,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val uniqueId = "${id}___${System.currentTimeMillis()}"
 
             try {
-                val streamUrl = if (isExternal) {
-                    val parsed = withContext(Dispatchers.IO) { UniversalVideoParser.parse(rawUrl) }
+                var headersMap = headersOverride
+                val streamUrl = if (!streamUrlOverride.isNullOrBlank()) {
+                    streamUrlOverride
+                } else if (isExternal) {
+                    val parsed = withContext(Dispatchers.IO) {
+                        UniversalVideoParser.parse(rawUrl, ageConfirmed = settingsManager.ageVerified18Plus)
+                    }
+                    if (headersMap.isEmpty() && parsed != null) {
+                        headersMap = parsed.headers
+                    }
                     parsed?.streamUrl
                 } else {
                     val rutubeId = UniversalVideoParser.extractRutubeId(rawUrl) ?: id
@@ -312,13 +330,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 if (!streamUrl.isNullOrEmpty()) {
+                    val selectedQuality = qualityOverride?.takeIf { it.isNotBlank() } ?: settingsManager.downloadQuality
                     val serviceIntent = Intent(context, DownloadService::class.java).apply {
                         putExtra("VIDEO_URL", streamUrl)
                         putExtra("TITLE", video.title)
                         putExtra("VIDEO_ID", uniqueId)
                         putExtra("THUMBNAIL_URL", video.thumbnailUrl)
-                        putExtra("QUALITY", settingsManager.downloadQuality)
+                        putExtra("QUALITY", selectedQuality)
                         putExtra("IS_AUDIO", isAudio)
+                        if (headersMap.isNotEmpty()) {
+                            putExtra("HEADERS_KEYS", ArrayList(headersMap.keys))
+                            putExtra("HEADERS_VALUES", ArrayList(headersMap.values))
+                        }
                     }
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                         context.startForegroundService(serviceIntent)

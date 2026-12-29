@@ -52,12 +52,15 @@ object VkSearchEngine {
     }
 
     suspend fun getAuthorVideos(authorName: String): List<SearchResult> = withContext(Dispatchers.IO) {
-        val all = search(authorName)
+        return@withContext filterByAuthor(search(authorName), authorName)
+    }
+
+    internal fun filterByAuthor(all: List<SearchResult>, authorName: String): List<SearchResult> {
         val matched = all.filter {
             it.author?.name?.contains(authorName, ignoreCase = true) == true ||
             authorName.contains(it.author?.name ?: "", ignoreCase = true)
         }
-        return@withContext if (matched.isNotEmpty()) matched else all
+        return if (matched.isNotEmpty()) matched else all
     }
 
     private fun searchViaAlVideo(query: String): List<SearchResult> {
@@ -79,7 +82,10 @@ object VkSearchEngine {
         val response = httpClient.newCall(request).execute()
         if (!response.isSuccessful) return emptyList()
         val body = response.body.string()
+        return parseAlVideoResponse(body)
+    }
 
+    internal fun parseAlVideoResponse(body: String): List<SearchResult> {
         val list = mutableListOf<SearchResult>()
 
         val jsonStart = body.indexOf('{')

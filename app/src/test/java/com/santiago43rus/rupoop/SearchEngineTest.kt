@@ -3,20 +3,10 @@ package com.santiago43rus.rupoop
 import com.santiago43rus.rupoop.data.SearchSource
 import com.santiago43rus.rupoop.network.LordfilmSearchEngine
 import com.santiago43rus.rupoop.network.OkSearchEngine
-import com.santiago43rus.rupoop.network.RetrofitClient
 import com.santiago43rus.rupoop.network.VkSearchEngine
-import kotlinx.serialization.json.*
 import kotlinx.coroutines.runBlocking
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
-import okhttp3.FormBody
-import okhttp3.OkHttpClient
-import okhttp3.Request
 import org.junit.Assert.*
 import org.junit.Test
-import java.net.URLEncoder
-import java.util.regex.Pattern
 
 class SearchEngineTest {
 
@@ -38,24 +28,69 @@ class SearchEngineTest {
     }
 
     @Test
-    fun testLiveVkSearch() = runBlocking {
-        val results = VkSearchEngine.search("майнкрафт")
-        println("VK results: ${results.size}")
-        results.take(3).forEach { println("VK: ${it.title} -> ${it.videoUrl}") }
-        assertTrue("VK search should return items", results.isNotEmpty())
+    fun testMockVkSearchAndMetadataParsing() {
+        val mockBody = """
+            <!--{"payload":[0,["","",{
+                "list":[
+                    [-123456, 789012, "https:\/\/sun9-1.userapi.com\/thumb.jpg", "Майнкрафт выживание 1 серия", "", "12:34", "", "", "<a href=\"\/kuplinov\">Kuplinov<\/a>", 1700000000, 15432, "", "", "", "", "", "", "", "", 754, "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "https:\/\/sun9-2.userapi.com\/ava.jpg?ava=1"]
+                ]
+            }]]}
+        """.trimIndent()
+
+        val results = VkSearchEngine.parseAlVideoResponse(mockBody)
+        assertEquals(1, results.size)
+        val first = results.first()
+        assertEquals("Майнкрафт выживание 1 серия", first.title)
+        assertEquals("https://vk.com/video-123456_789012", first.videoUrl)
+        assertEquals("Kuplinov", first.author?.name)
+        assertEquals("VK", first.author?.platform)
+        assertEquals("https://sun9-2.userapi.com/ava.jpg?ava=1", first.author?.avatarUrl)
+        assertEquals(15432, first.hits)
+        assertEquals(754, first.duration)
+        assertNotNull(first.publicationTs)
     }
 
     @Test
-    fun testLiveOkSearch() = runBlocking {
-        val queries = listOf("ведьмак", "майнкрафт", "фильмы")
-        for (q in queries) {
-            val results = OkSearchEngine.search(q)
-            println("OK results for '$q': ${results.size}")
-            results.take(2).forEach {
-                println("OK: ${it.title} (${it.duration}s) -> ${it.videoUrl}")
-            }
-            assertTrue("OK search for '$q' should return items", results.isNotEmpty())
-        }
+    fun testMockOkSearchAndMetadataParsing() {
+        val mockHtml = """
+            <!DOCTYPE html>
+            <html>
+            <body>
+                <video-search-result data-props="{&quot;videos&quot;:{&quot;list&quot;:[{&quot;movie&quot;:{&quot;id&quot;:&quot;9876543210&quot;,&quot;title&quot;:&quot;Ведьмак 1 сезон 1 серия&quot;,&quot;thumbnail&quot;:{&quot;big&quot;:&quot;https://i.okcdn.ru/thumb.jpg&quot;},&quot;duration&quot;:3600000,&quot;totalViews&quot;:42000,&quot;createdMs&quot;:1700000000000},&quot;owner&quot;:{&quot;group&quot;:{&quot;name&quot;:&quot;Фильмы&quot;,&quot;picAvatar&quot;:&quot;//i.okcdn.ru/avatar.jpg&quot;}}}]}}">
+                </video-search-result>
+            </body>
+            </html>
+        """.trimIndent()
+
+        val results = OkSearchEngine.parseSearchHtml(mockHtml)
+        assertEquals(1, results.size)
+        val first = results.first()
+        assertEquals("Ведьмак 1 сезон 1 серия", first.title)
+        assertEquals("https://ok.ru/video/9876543210", first.videoUrl)
+        assertEquals(3600, first.duration)
+        assertEquals(42000, first.hits)
+        assertNotNull(first.publicationTs)
+        assertEquals("Фильмы", first.author?.name)
+        assertEquals("OK", first.author?.platform)
+        assertEquals("https://i.okcdn.ru/avatar.jpg", first.author?.avatarUrl)
+    }
+
+    @Test
+    fun testMockOkFallbackRegexParsing() {
+        val fallbackHtml = """
+            <html><body>
+            <div data-movie-id="11223344">
+                <img data-poster-src="https://i.okcdn.ru/p.jpg" alt="Сваты 7 сезон 1 серия" />
+                <div class="video-card_duration">45:10</div>
+            </div>
+            </body></html>
+        """.trimIndent()
+
+        val results = OkSearchEngine.parseSearchHtml(fallbackHtml)
+        assertEquals(1, results.size)
+        assertEquals("Сваты 7 сезон 1 серия", results[0].title)
+        assertEquals("https://ok.ru/video/11223344", results[0].videoUrl)
+        assertEquals(45 * 60 + 10, results[0].duration)
     }
 
     @Test
@@ -74,7 +109,6 @@ class SearchEngineTest {
                         <img src="/uploads/posts/witcher.jpg" alt="Ведьмак 1 сезон">
                     </a>
                 </div>
-                </div>
             </body>
             </html>
         """.trimIndent()
@@ -91,61 +125,10 @@ class SearchEngineTest {
     }
 
     @Test
-    fun testInspectLordfilmNotFound() = runBlocking {
-        val results = LordfilmSearchEngine.search("qwertyuiopasdfghjklzxcvbnm123456789")
-        assertTrue("Lordfilm must return empty list for nonexistent query", results.isEmpty())
-    }
-
-    @Test
-    fun testVkMetadataParsed() = runBlocking {
-        val results = VkSearchEngine.search("майнкрафт")
-        assertTrue(results.isNotEmpty())
-        val first = results.first()
-        println("VK first: title=${first.title}, hits=${first.hits}, date=${first.publicationTs}, avatar=${first.author?.avatarUrl}")
-        assertNotNull(first.author?.avatarUrl)
-        assertTrue(first.author?.avatarUrl?.startsWith("http") == true)
-        assertNotNull(first.hits)
-        assertTrue((first.hits ?: 0) > 0)
-        assertNotNull(first.publicationTs)
-    }
-
-    @Test
-    fun testOkMetadataParsed() = runBlocking {
-        val results = OkSearchEngine.search("майнкрафт")
-        assertTrue(results.isNotEmpty())
-        val first = results.first()
-        println("OK first: title=${first.title}, hits=${first.hits}, date=${first.publicationTs}, avatar=${first.author?.avatarUrl}")
-        assertNotNull(first.hits)
-        assertNotNull(first.publicationTs)
-        assertNotNull(first.author?.avatarUrl)
-    }
-
-    @Test
-    fun testAuthorVideosFilteringVk() = runBlocking {
-        val testAuthor = "Kuplinov"
-        val videos = VkSearchEngine.getAuthorVideos(testAuthor)
-        println("VK Author '$testAuthor' videos: ${videos.size}")
-        assertTrue("VK Author search should return results", videos.isNotEmpty())
-        videos.take(5).forEach {
-            println("VK item: [${it.author?.name}] ${it.title}")
-            val match = it.author?.name?.contains(testAuthor, ignoreCase = true) == true ||
-                    testAuthor.contains(it.author?.name ?: "", ignoreCase = true)
-            assertTrue("Video should match requested author", match)
-        }
-    }
-
-    @Test
-    fun testAuthorVideosFilteringOk() = runBlocking {
-        val testAuthor = "Фильмы"
-        val videos = OkSearchEngine.getAuthorVideos(testAuthor)
-        println("OK Author '$testAuthor' videos: ${videos.size}")
-        assertTrue("OK Author search should return results", videos.isNotEmpty())
-        videos.take(5).forEach {
-            println("OK item: [${it.author?.name}] ${it.title} | Avatar: ${it.author?.avatarUrl}")
-            val match = it.author?.name?.contains(testAuthor, ignoreCase = true) == true ||
-                    testAuthor.contains(it.author?.name ?: "", ignoreCase = true)
-            assertTrue("Video should match requested author", match)
-        }
+    fun testLordfilmEmptyHtmlParsing() {
+        val emptyHtml = "<html><body><div class=\"no-results\">Ничего не найдено</div></body></html>"
+        val results = LordfilmSearchEngine.parseCardsFromHtml(emptyHtml, "https://lordfilm.top")
+        assertTrue("Lordfilm must return empty list for empty results page", results.isEmpty())
     }
 
     @Test
@@ -196,15 +179,5 @@ class SearchEngineTest {
         assertEquals(1, parsedShow.size)
         assertEquals("Хабеас корпус", parsedShow[0].title)
         assertEquals("https://lordserial.show/12299-habeas-corpus.html", parsedShow[0].videoUrl)
-    }
-
-    @Test
-    fun testLiveLordfilmQueries() = runBlocking {
-        val queries = listOf("Полдень", "сериал полдень", "Человек паук", "Король Талсы", "Девочка козочка")
-        for (q in queries) {
-            val results = LordfilmSearchEngine.search(q)
-            println("Lordfilm '$q': ${results.size} results -> ${results.take(3).map { "${it.title} [${it.videoUrl}]" }}")
-            assertTrue("Lordfilm search for '$q' should return results", results.isNotEmpty())
-        }
     }
 }

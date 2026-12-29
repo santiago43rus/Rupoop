@@ -2,21 +2,25 @@ package com.santiago43rus.rupoop.screen
 
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import com.santiago43rus.rupoop.*
 import com.santiago43rus.rupoop.components.PlaylistSelectionDialog
+import com.santiago43rus.rupoop.network.RetrofitClient
+import com.santiago43rus.rupoop.parser.UniversalVideoParser
+import com.santiago43rus.rupoop.util.HlsVariantPicker
 import com.santiago43rus.rupoop.util.OverlayState
-import com.santiago43rus.rupoop.util.PlayerState
+import com.santiago43rus.rupoop.util.extractId
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @androidx.media3.common.util.UnstableApi
 @Composable
@@ -117,40 +121,165 @@ fun RutubeAppOverlays(
         )
     }
 
-    // Download option dialog
+    // Download quality & audio track picker dialog
     vm.showDownloadDialog?.let { video ->
+        var isLoadingOptions by remember(video.videoUrl) { mutableStateOf(true) }
+        var resolvedStreamUrl by remember(video.videoUrl) { mutableStateOf<String?>(null) }
+        var resolvedHeaders by remember(video.videoUrl) { mutableStateOf<Map<String, String>>(emptyMap()) }
+        var availableHeights by remember(video.videoUrl) { mutableStateOf(listOf(1080, 720, 480, 360)) }
+        var availableAudio by remember(video.videoUrl) { mutableStateOf<List<HlsVariantPicker.HlsAudioOption>>(emptyList()) }
+        var selectedQuality by remember(video.videoUrl) { mutableStateOf(vm.settingsManager.downloadQuality.ifBlank { "1080" }) }
+        var selectedAudioTrack by remember(video.videoUrl) { mutableStateOf<HlsVariantPicker.HlsAudioOption?>(null) }
+
+        LaunchedEffect(video.videoUrl) {
+            val rawUrl = video.videoUrl
+            val isExternal = UniversalVideoParser.isHttpUrl(rawUrl) && !UniversalVideoParser.isRutubeUrl(rawUrl)
+            withContext(Dispatchers.IO) {
+                try {
+                    val parsed = if (isExternal) {
+                        UniversalVideoParser.parse(rawUrl, ageConfirmed = vm.settingsManager.ageVerified18Plus)
+                    } else null
+                    val stream = parsed?.streamUrl ?: run {
+                        val id = UniversalVideoParser.extractRutubeId(rawUrl) ?: extractId(rawUrl)
+                        if (!id.isNullOrBlank()) RetrofitClient.api.getVideoOptions(id).videoBalancer?.m3u8 else null
+                    }
+                    if (!stream.isNullOrBlank()) {
+                        resolvedStreamUrl = stream
+                        resolvedHeaders = parsed?.headers ?: emptyMap()
+                        val heights = HlsVariantPicker.listVideoHeights(stream)
+                        if (heights.isNotEmpty()) {
+                            availableHeights = heights
+                            if (selectedQuality.toIntOrNull() !in heights) {
+                                selectedQuality = heights.first().toString()
+                            }
+                        }
+                        availableAudio = HlsVariantPicker.listAudioRenditions(stream)
+                        if (selectedAudioTrack == null && availableAudio.isNotEmpty()) {
+                            selectedAudioTrack = availableAudio.firstOrNull {
+                                it.language?.startsWith("ru", ignoreCase = true) == true
+                            } ?: availableAudio.first()
+                        }
+                    }
+                } catch (_: Exception) {
+                } finally {
+                    isLoadingOptions = false
+                }
+            }
+        }
+
         AlertDialog(
             onDismissRequest = { vm.showDownloadDialog = null },
-            title = { Text("Выберите формат загрузки") },
-            text = { Text("Вы хотите скачать video целиком или только звуковую дорожку?") },
+            title = { Text("Скачать видео") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (isLoadingOptions) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Text("Определение доступных качеств…", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    Text("Качество видео:", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        availableHeights.take(4).forEach { h ->
+                            val qStr = h.toString()
+                            FilterChip(
+                                selected = selectedQuality == qStr,
+                                onClick = { selectedQuality = qStr },
+                                label = { Text("${h}p") }
+                            )
+                        }
+                    }
+                    if (availableAudio.size > 1) {
+                        Text("Аудиодорожка:", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                        availableAudio.forEach { audioOpt ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { selectedAudioTrack = audioOpt }
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                RadioButton(
+                                    selected = selectedAudioTrack?.url == audioOpt.url,
+                                    onClick = { selectedAudioTrack = audioOpt }
+                                )
+                                Text(audioOpt.label, style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                    }
+                }
+            },
             confirmButton = {
                 Button(
                     onClick = {
-                        vm.startDownload(video, isAudio = false)
+                        vm.startDownload(
+                            video = video,
+                            isAudio = false,
+                            qualityOverride = selectedQuality,
+                            streamUrlOverride = resolvedStreamUrl,
+                            headersOverride = resolvedHeaders
+                        )
                         vm.showDownloadDialog = null
                     },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = Color.White,
                         contentColor = Color.Black
                     ),
-                    shape = androidx.compose.foundation.shape.RoundedCornerShape(50)
+                    shape = RoundedCornerShape(50)
                 ) {
-                    Text("Видео (MP4)", fontWeight = androidx.compose.ui.text.font.FontWeight.Medium)
+                    Text("Видео ${selectedQuality}p", fontWeight = FontWeight.Medium)
                 }
             },
             dismissButton = {
                 Button(
                     onClick = {
-                        vm.startDownload(video, isAudio = true)
+                        vm.startDownload(
+                            video = video,
+                            isAudio = true,
+                            qualityOverride = selectedQuality,
+                            streamUrlOverride = selectedAudioTrack?.url ?: resolvedStreamUrl,
+                            headersOverride = resolvedHeaders
+                        )
                         vm.showDownloadDialog = null
                     },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = Color.White,
                         contentColor = Color.Black
                     ),
-                    shape = androidx.compose.foundation.shape.RoundedCornerShape(50)
+                    shape = RoundedCornerShape(50)
                 ) {
-                    Text("Аудио (M4A)", fontWeight = androidx.compose.ui.text.font.FontWeight.Medium)
+                    Text("Аудио (M4A)", fontWeight = FontWeight.Medium)
+                }
+            }
+        )
+    }
+
+    // Age restriction (18+) confirmation dialog
+    vm.pendingAgeGateVideo?.let {
+        AlertDialog(
+            onDismissRequest = { vm.dismissAgeGate() },
+            title = { Text("Контент 18+ (Для взрослых)") },
+            text = {
+                Text("Это видео имеет возрастное ограничение (18+). Подтвердите, что вам исполнилось 18 лет, чтобы продолжить просмотр.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = { vm.confirmAgeGateAndPlay() },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color.White,
+                        contentColor = Color.Black
+                    ),
+                    shape = RoundedCornerShape(50)
+                ) {
+                    Text("Мне есть 18", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { vm.dismissAgeGate() }) {
+                    Text("Отмена")
                 }
             }
         )
@@ -164,7 +293,7 @@ fun RutubeAppOverlays(
             title = {
                 Text(
                     text = "Telegram-канал Rupoop",
-                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
+                    fontWeight = FontWeight.Bold
                 )
             },
             text = {
@@ -184,9 +313,9 @@ fun RutubeAppOverlays(
                         containerColor = Color.White,
                         contentColor = Color.Black
                     ),
-                    shape = androidx.compose.foundation.shape.RoundedCornerShape(50)
+                    shape = RoundedCornerShape(50)
                 ) {
-                    Text("Перейти в канал", fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                    Text("Перейти в канал", fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {

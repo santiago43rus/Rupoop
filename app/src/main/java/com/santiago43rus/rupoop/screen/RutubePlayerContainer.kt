@@ -520,7 +520,10 @@ fun RutubePlayerContainer(vm: AppViewModel, padding: PaddingValues) {
                         moreVideosDragOffsetState = moreVideosDragOffsetState,
                         isExpandingToFullscreen = fullscreenDragOffsetY.value > 0f,
                         onRequestPip = if (vm.settingsManager.pipEnabled) vm.onRequestPip else null,
-                        onZoomedChange = { vm.isZoomed = it }
+                        onZoomedChange = { vm.isZoomed = it },
+                        externalAudioTracks = vm.availableAudioTracks,
+                        selectedExternalAudioTrackId = vm.selectedAudioTrackId,
+                        onExternalAudioTrackSelected = { vm.selectAudioTrack(it) }
                     )
                 }
 

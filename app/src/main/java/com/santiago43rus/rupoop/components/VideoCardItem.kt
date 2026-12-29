@@ -2,6 +2,7 @@ package com.santiago43rus.rupoop.components
 
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -151,13 +152,28 @@ fun VideoCardItem(
                 .fillMaxWidth(),
             verticalAlignment = Alignment.Top
         ) {
-            val authorToNavigate = video.author ?: Author(name = platformName, platform = platformName)
-            val isClickableAuthor = !isLordfilm && platformName != "Одноклассники" && platformName != "VK Видео"
+            val authorToNavigate = when {
+                isLordfilm -> Author(name = "Lordfilm", platform = "LORDFILM")
+                video.author != null -> video.author.copy(
+                    platform = video.author.platform ?: when (platformName) {
+                        "VK Видео" -> "VK"
+                        "Одноклассники" -> "OK"
+                        else -> "RUTUBE"
+                    }
+                )
+                else -> Author(
+                    name = platformName,
+                    platform = when (platformName) {
+                        "VK Видео" -> "VK"
+                        "Одноклассники" -> "OK"
+                        else -> "RUTUBE"
+                    }
+                )
+            }
             if (isLordfilm) {
-                val lordAuthor = Author(name = "Lordfilm", platform = "LORDFILM")
                 LordfilmAvatarBadge(
                     size = 36.dp,
-                    modifier = Modifier.clickable(enabled = false) { onAuthorClick(lordAuthor) }
+                    modifier = Modifier.clickable { onAuthorClick(authorToNavigate) }
                 )
             } else {
                 val fallbackAvatar = if (platformName == "Одноклассники") "https://ok.ru/favicon.ico"
@@ -169,7 +185,7 @@ fun VideoCardItem(
                         .size(36.dp)
                         .clip(CircleShape)
                         .background(Color.Gray)
-                        .clickable(enabled = isClickableAuthor) { onAuthorClick(authorToNavigate) },
+                        .clickable { onAuthorClick(authorToNavigate) },
                     contentScale = ContentScale.Crop,
                     fallback = androidx.compose.ui.res.painterResource(id = android.R.drawable.ic_menu_info_details),
                     error = androidx.compose.ui.res.painterResource(id = android.R.drawable.ic_menu_info_details)
@@ -181,33 +197,37 @@ fun VideoCardItem(
                     .padding(horizontal = 12.dp)
                     .weight(1f)
             ) {
+                var titleExpanded by remember(video.videoUrl) { mutableStateOf(false) }
                 Text(
                     video.title,
                     style = MaterialTheme.typography.bodyLarge,
                     fontWeight = FontWeight.Normal,
-                    maxLines = 1,
+                    maxLines = if (titleExpanded) Int.MAX_VALUE else 2,
                     overflow = TextOverflow.Ellipsis,
-                    lineHeight = 18.sp
+                    lineHeight = 19.sp,
+                    modifier = Modifier.clickable { titleExpanded = !titleExpanded }
                 )
                 Spacer(Modifier.height(2.dp))
                 if (isLordfilm) {
-                    val lordAuthor = Author(name = "Lordfilm", platform = "LORDFILM")
                     Text(
                         platformName,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.clickable(enabled = false) { onAuthorClick(lordAuthor) }
+                        modifier = Modifier.clickable { onAuthorClick(authorToNavigate) }
                     )
                 } else {
                     val viewsText = if (video.hits != null && video.hits > 0) formatViewCount(video.hits) else ""
                     val timeAgoText = formatTimeAgo(video.publicationTs ?: video.createdTs)
+                    val authorLabel = video.author?.name?.takeIf { it.isNotBlank() } ?: platformName
                     val sep1 = if (viewsText.isNotEmpty()) " • " else ""
                     Text(
-                        "$platformName$sep1$viewsText",
+                        "$authorLabel$sep1$viewsText",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        modifier = Modifier
+                            .clickable { onAuthorClick(authorToNavigate) }
+                            .basicMarquee(iterations = 1)
                     )
                     if (timeAgoText.isNotEmpty()) {
                         Text(

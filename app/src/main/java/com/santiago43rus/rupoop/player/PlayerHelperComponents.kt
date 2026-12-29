@@ -34,20 +34,70 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.ui.window.Dialog
+import androidx.media3.common.C
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import com.santiago43rus.rupoop.data.SearchResult
+import com.santiago43rus.rupoop.parser.AudioTrackSource
 import com.santiago43rus.rupoop.util.formatTimeAgo
 import com.santiago43rus.rupoop.util.formatViewCount
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
+
+data class ExoAudioTrackOption(
+    val id: String,
+    val label: String,
+    val group: Tracks.Group,
+    val trackIndex: Int,
+    val isSelected: Boolean
+)
+
+@UnstableApi
+fun extractExoAudioTracks(exoPlayer: ExoPlayer): List<ExoAudioTrackOption> {
+    val result = mutableListOf<ExoAudioTrackOption>()
+    val tracks = exoPlayer.currentTracks
+    for ((gIdx, group) in tracks.groups.withIndex()) {
+        if (group.type == C.TRACK_TYPE_AUDIO) {
+            for (i in 0 until group.length) {
+                if (!group.isTrackSupported(i)) continue
+                val format = group.getTrackFormat(i)
+                val langDisplay = format.language?.takeIf { it.isNotBlank() && it != "und" }?.let { code ->
+                    val locale = Locale.forLanguageTag(code)
+                    locale.getDisplayLanguage(Locale("ru")).replaceFirstChar { it.uppercase() }
+                        .takeIf { it.isNotBlank() } ?: code.uppercase()
+                }
+                val label = when {
+                    !format.label.isNullOrBlank() && !langDisplay.isNullOrBlank() &&
+                        !format.label!!.contains(langDisplay, ignoreCase = true) -> "${format.label} ($langDisplay)"
+                    !format.label.isNullOrBlank() -> format.label!!
+                    !langDisplay.isNullOrBlank() -> langDisplay
+                    else -> "Дорожка ${result.size + 1}"
+                }
+                val selected = group.isTrackSelected(i)
+                result.add(
+                    ExoAudioTrackOption(
+                        id = "${gIdx}_$i",
+                        label = label,
+                        group = group,
+                        trackIndex = i,
+                        isSelected = selected
+                    )
+                )
+            }
+        }
+    }
+    return result
+}
 
 @UnstableApi
 @Composable
@@ -59,10 +109,27 @@ fun SettingsDialog(
     isBackgroundEnabled: Boolean = false,
     onBackgroundToggle: () -> Unit = {},
     displaySpeed: Float = exoPlayer.playbackParameters.speed,
-    onSpeedSelected: ((Float) -> Unit)? = null
+    onSpeedSelected: ((Float) -> Unit)? = null,
+    externalAudioTracks: List<AudioTrackSource> = emptyList(),
+    selectedExternalAudioTrackId: String? = null,
+    onExternalAudioTrackSelected: ((AudioTrackSource) -> Unit)? = null
 ) {
     var showQuality by remember { mutableStateOf(false) }
     var showSpeed by remember { mutableStateOf(false) }
+    var showAudio by remember { mutableStateOf(false) }
+
+    val exoAudioTracks = remember(exoPlayer, exoPlayer.currentTracks) {
+        extractExoAudioTracks(exoPlayer)
+    }
+    val hasAudioOptions = exoAudioTracks.isNotEmpty() || externalAudioTracks.isNotEmpty()
+    val currentAudioLabel = remember(exoAudioTracks, externalAudioTracks, selectedExternalAudioTrackId) {
+        when {
+            exoAudioTracks.isNotEmpty() -> exoAudioTracks.firstOrNull { it.isSelected }?.label ?: "По умолчанию"
+            externalAudioTracks.isNotEmpty() -> externalAudioTracks.firstOrNull { it.id == selectedExternalAudioTrackId }?.name
+                ?: externalAudioTracks.first().name
+            else -> "По умолчанию"
+        }
+    }
 
     val formattedSpeed = if (displaySpeed == displaySpeed.toInt().toFloat()) {
         "${displaySpeed.toInt()}x"
@@ -75,6 +142,13 @@ fun SettingsDialog(
             Column(Modifier.padding(16.dp).fillMaxWidth()) {
                 Text("Настройки видео", style = MaterialTheme.typography.titleLarge)
                 ListItem(headlineContent = { Text("Качество") }, trailingContent = { Text(currentQuality) }, modifier = Modifier.clickable { showQuality = true })
+                if (hasAudioOptions) {
+                    ListItem(
+                        headlineContent = { Text("Аудиодорожка / Озвучка") },
+                        trailingContent = { Text(currentAudioLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        modifier = Modifier.clickable { showAudio = true }
+                    )
+                }
                 ListItem(headlineContent = { Text("Скорость") }, trailingContent = { Text(formattedSpeed) }, modifier = Modifier.clickable { showSpeed = true })
             }
         }
@@ -95,6 +169,34 @@ fun SettingsDialog(
             exoPlayer.trackSelectionParameters = params.build()
             onDismiss()
         }, { showQuality = false })
+    }
+    if (showAudio) {
+        if (exoAudioTracks.isNotEmpty()) {
+            val labels = exoAudioTracks.map { it.label }
+            val currentLabel = exoAudioTracks.firstOrNull { it.isSelected }?.label ?: labels.first()
+            OptionSelectionDialog("Аудиодорожка / Озвучка", labels, currentLabel, { chosenLabel ->
+                val target = exoAudioTracks.firstOrNull { it.label == chosenLabel }
+                if (target != null) {
+                    val override = TrackSelectionOverride(target.group.mediaTrackGroup, listOf(target.trackIndex))
+                    exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
+                        .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+                        .addOverride(override)
+                        .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+                        .build()
+                }
+                onDismiss()
+            }, { showAudio = false })
+        } else if (externalAudioTracks.isNotEmpty() && onExternalAudioTrackSelected != null) {
+            val labels = externalAudioTracks.map { it.name }
+            val currentLabel = externalAudioTracks.firstOrNull { it.id == selectedExternalAudioTrackId }?.name ?: labels.first()
+            OptionSelectionDialog("Аудиодорожка / Озвучка", labels, currentLabel, { chosenLabel ->
+                val target = externalAudioTracks.firstOrNull { it.name == chosenLabel }
+                if (target != null) {
+                    onExternalAudioTrackSelected(target)
+                }
+                onDismiss()
+            }, { showAudio = false })
+        }
     }
     if (showSpeed) {
         OptionSelectionDialog("Скорость", listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f), displaySpeed, { speed ->
@@ -156,7 +258,13 @@ fun MiniPlayer(video: SearchResult?, isPlaying: Boolean, exoPlayer: ExoPlayer, o
             }
         }
         Column(Modifier.weight(1f).padding(start = 12.dp)) {
-            Text(video?.title ?: "", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium), color = MaterialTheme.colorScheme.onSurface)
+            Text(
+                video?.title ?: "",
+                maxLines = 1,
+                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                color = MaterialTheme.colorScheme.onSurface
+            )
             Text(video?.author?.name ?: "", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface.copy(0.7f))
         }
         IconButton(onClick = {

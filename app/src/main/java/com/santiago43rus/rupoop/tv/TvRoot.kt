@@ -322,6 +322,10 @@ fun TvRoot(
                                         onSearchQueryChange = { vm.updateSearchQuery(it) },
                                         onSearchSourceSelect = { vm.selectSearchSource(it) },
                                         onPerformSearch = { vm.performSearch(it) },
+                                        selectedSortOption = vm.selectedSearchSortOption,
+                                        onSortOptionSelect = { vm.selectSearchSortOption(it) },
+                                        selectedDurationFilter = vm.selectedSearchDurationFilter,
+                                        onDurationFilterSelect = { vm.selectSearchDurationFilter(it) },
                                         onRemoveSearchQuery = { query -> vm.removeSearchQuery(query) },
                                         onClearSearchHistory = { vm.clearSearchHistory() },
                                         onCloseSearch = {
@@ -425,6 +429,27 @@ fun TvRoot(
                         vm.showPlaylistDialog = null
                     },
                     onDismiss = { vm.showPlaylistDialog = null }
+                )
+            }
+
+            // Диалог подтверждения 18+ на ТВ
+            vm.pendingAgeGateVideo?.let {
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = { vm.dismissAgeGate() },
+                    title = { androidx.compose.material3.Text("Контент 18+ (Для взрослых)") },
+                    text = {
+                        androidx.compose.material3.Text("Это видео имеет возрастное ограничение (18+). Подтвердите, что вам исполнилось 18 лет, чтобы продолжить просмотр.")
+                    },
+                    confirmButton = {
+                        Button(onClick = { vm.confirmAgeGateAndPlay() }) {
+                            Text("Мне есть 18")
+                        }
+                    },
+                    dismissButton = {
+                        Button(onClick = { vm.dismissAgeGate() }) {
+                            Text("Отмена")
+                        }
+                    }
                 )
             }
 

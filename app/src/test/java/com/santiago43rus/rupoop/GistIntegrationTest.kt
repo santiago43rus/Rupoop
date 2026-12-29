@@ -46,10 +46,18 @@ class GistIntegrationTest {
 
         val okHttpClient = OkHttpClient.Builder()
             .addInterceptor { chain ->
-                val request = chain.request().newBuilder()
-                    .header("User-Agent", "Rupoop-Test")
+                okhttp3.Response.Builder()
+                    .request(chain.request())
+                    .protocol(okhttp3.Protocol.HTTP_1_1)
+                    .code(401)
+                    .message("Unauthorized")
+                    .body(
+                        okhttp3.ResponseBody.create(
+                            "application/json".toMediaType(),
+                            """{"message":"Bad credentials"}"""
+                        )
+                    )
                     .build()
-                chain.proceed(request)
             }
             .build()
 

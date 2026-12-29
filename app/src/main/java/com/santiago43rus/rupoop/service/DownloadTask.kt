@@ -28,7 +28,8 @@ class DownloadTask(
     val title: String,
     val quality: String,
     var isAudio: Boolean,
-    val thumbnailUrl: String?
+    val thumbnailUrl: String?,
+    val headers: Map<String, String> = emptyMap()
 ) {
     val orderTimestamp: Long = System.currentTimeMillis()
     var job: Job? = null
@@ -236,8 +237,13 @@ class DownloadTask(
         }
     }
 
+    private fun Request.Builder.applyHeaders(): Request.Builder {
+        headers.forEach { (k, v) -> header(k, v) }
+        return this
+    }
+
     private suspend fun resolveMediaPlaylist(url: String, quality: String): String {
-        val request = Request.Builder().url(url).build()
+        val request = Request.Builder().url(url).applyHeaders().build()
         val response = withContext(Dispatchers.IO) { service.client.newCall(request).execute() }
         val body = response.body.string().ifEmpty { throw Exception("Empty playlist") }
 
@@ -272,7 +278,7 @@ class DownloadTask(
     }
 
     private suspend fun fetchSegments(url: String): List<String> {
-        val request = Request.Builder().url(url).build()
+        val request = Request.Builder().url(url).applyHeaders().build()
         val response = withContext(Dispatchers.IO) { service.client.newCall(request).execute() }
         val body = response.body.string().ifEmpty { throw Exception("Empty media playlist") }
 
@@ -283,7 +289,7 @@ class DownloadTask(
     }
 
     private suspend fun downloadSegment(url: String, fos: FileOutputStream) {
-        val request = Request.Builder().url(url).build()
+        val request = Request.Builder().url(url).applyHeaders().build()
         val call = service.client.newCall(request)
         
         coroutineScope {

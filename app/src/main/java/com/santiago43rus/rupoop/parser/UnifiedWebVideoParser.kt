@@ -197,6 +197,7 @@ object UnifiedWebVideoParser {
                                         sourceName = "Rutube"
                                     )
                                 )
+                                continue
                             }
                         } catch (e: Exception) {
                             Log.w(TAG, "Rutube embed parse error: $iframeUrl", e)
@@ -215,6 +216,7 @@ object UnifiedWebVideoParser {
                                 thumbnailUrl = thumbnail ?: vkResult.thumbnailUrl
                             )
                         )
+                        continue
                     }
                 }
 
@@ -229,6 +231,7 @@ object UnifiedWebVideoParser {
                                 thumbnailUrl = thumbnail ?: okResult.thumbnailUrl
                             )
                         )
+                        continue
                     }
                 }
 
@@ -737,9 +740,9 @@ object UnifiedWebVideoParser {
     private fun extractPotentialPlayerUrls(html: String, baseUrl: String): List<String> {
         val results = mutableListOf<String>()
 
-        // 1. Iframes (src, data-src, data-player, data-frame, data-url)
+        // 1. Iframes (src, data-src, data-player, data-frame, data-url, data-iframe)
         val iframePattern = Pattern.compile(
-            """<iframe[^>]+(?:src|data-src|data-player|data-frame|data-url)=["']([^"']+)["']""",
+            """<iframe[^>]+(?:src|data-src|data-player|data-frame|data-url|data-iframe)=["']([^"']+)["']""",
             Pattern.CASE_INSENSITIVE
         )
         val iframeMatcher = iframePattern.matcher(html)
@@ -752,9 +755,9 @@ object UnifiedWebVideoParser {
             }
         }
 
-        // 2. Player container elements with data-src, data-player, data-url
+        // 2. Player container elements with data-src, data-player, data-url, data-iframe, data-video, data-embed
         val playerContainerPattern = Pattern.compile(
-            """<(?:div|section|span|a)[^>]+(?:data-src|data-player|data-url|data-balancer)=["']([^"']+)["']""",
+            """<(?:div|section|span|a|button|li)[^>]+(?:data-src|data-player|data-url|data-balancer|data-iframe|data-video|data-embed|data-link)=["']([^"']+)["']""",
             Pattern.CASE_INSENSITIVE
         )
         val containerMatcher = playerContainerPattern.matcher(html)
@@ -767,14 +770,14 @@ object UnifiedWebVideoParser {
             }
         }
 
-        // 3. Balancer embeds in script variables (e.g. data-player-url, iframe src in JS, const embeds = {"1":"https:\/\/..."})
+        // 3. Balancer embeds in script variables (supports https:// and protocol-relative // URLs)
         val jsEmbedPattern = Pattern.compile(
-            """(?:src|url|link|player|balancer|iframe|embed|["']\d+["'])\s*[:=]\s*["'](https?:\\?/\\?/[^"'\s]+(?:embed|player|video|movie|ladoni|collaps|lumex|alloha|kodik|voidboost|bazon|vibix|ashdi|aniboom|lordfilm|kinogo|rezka|seasonvar|filmix|zetflix|shizahd|shortener|balancer|mediafilm|ortified|initem|variyt|namy|datavex|nextembed)[^"'\s]*)["']""",
+            """(?:src|url|link|player|balancer|iframe|embed|file|["']\d+["'])\s*[:=]\s*["']((?:https?:)?\\?/\\?/[^"'\s]+(?:embed|player|video|movie|ladoni|collaps|lumex|alloha|kodik|voidboost|bazon|vibix|ashdi|aniboom|lordfilm|lordserial|kinogo|rezka|seasonvar|filmix|zetflix|shizahd|shortener|balancer|mediafilm|ortified|initem|variyt|namy|datavex|nextembed)[^"'\s]*)["']""",
             Pattern.CASE_INSENSITIVE
         )
         val jsEmbedMatcher = jsEmbedPattern.matcher(html)
         while (jsEmbedMatcher.find()) {
-            val rawSrc = jsEmbedMatcher.group(1) ?: continue
+            val rawSrc = jsEmbedMatcher.group(1)?.replace("\\/", "/") ?: continue
             if (isTrailerOrAdFrame(rawSrc)) continue
             val resolved = resolveUrl(baseUrl, rawSrc)
             if (resolved.startsWith("http://") || resolved.startsWith("https://")) {

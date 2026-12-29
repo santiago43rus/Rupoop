@@ -1,6 +1,7 @@
 package com.santiago43rus.rupoop.tv.player
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
@@ -105,7 +106,7 @@ fun TvPlayerOverlay(
                     fontSize = 22.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                 )
                 val isLordfilmVid = currentVideo?.videoUrl?.lowercase()?.let { it.contains("lordfilm") || it.contains("lordserials") } == true
                 Text(

@@ -34,7 +34,8 @@ data class ParsedVideo(
     val headers: Map<String, String> = emptyMap(),
     val sourceName: String = "Web",
     val episodes: List<Episode> = emptyList(),
-    val audioTracks: List<AudioTrackSource> = emptyList()
+    val audioTracks: List<AudioTrackSource> = emptyList(),
+    val isAgeRestricted: Boolean = false
 ) {
     fun toSearchResult(): SearchResult {
         return SearchResult(

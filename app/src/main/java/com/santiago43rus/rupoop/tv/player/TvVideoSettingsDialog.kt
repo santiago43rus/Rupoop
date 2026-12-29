@@ -13,9 +13,12 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.media3.common.C
 import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.tv.material3.*
+import com.santiago43rus.rupoop.parser.AudioTrackSource
+import com.santiago43rus.rupoop.player.extractExoAudioTracks
 
 data class VideoQualityOption(
     val label: String,
@@ -30,10 +33,13 @@ fun TvVideoSettingsDialog(
     exoPlayer: ExoPlayer,
     currentQuality: String,
     onQualitySelected: (String) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    externalAudioTracks: List<AudioTrackSource> = emptyList(),
+    selectedExternalAudioTrackId: String? = null,
+    onExternalAudioTrackSelected: ((AudioTrackSource) -> Unit)? = null
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    var selectedTab by remember { mutableIntStateOf(0) } // 0: Качество, 1: Скорость
+    var selectedTab by remember { mutableIntStateOf(0) } // 0: Качество, 1: Озвучка, 2: Скорость
     val speedList = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
     val tabQualityFocusRequester = remember { FocusRequester() }
 
@@ -41,7 +47,10 @@ fun TvVideoSettingsDialog(
         tabQualityFocusRequester.requestFocus()
     }
 
-    // Извлечение реально доступных разрешений из текущего видеопотока ExoPlayer
+    val exoAudioTracks = remember(exoPlayer, exoPlayer.currentTracks) {
+        extractExoAudioTracks(exoPlayer)
+    }
+
     val availableQualities = remember(exoPlayer) {
         val tracks = exoPlayer.currentTracks
         val qualityList = mutableListOf<VideoQualityOption>()
@@ -59,7 +68,6 @@ fun TvVideoSettingsDialog(
             }
         }
 
-        // Сортировка от большего к меньшему
         val sortedHeights = heights.sortedDescending()
         for (h in sortedHeights) {
             val (label, width, targetH) = when {
@@ -77,7 +85,6 @@ fun TvVideoSettingsDialog(
             }
         }
 
-        // Если HLS / DASH стрим еще не передал trackGroup с отдельными битрейтами, предоставим стандартный набор
         if (qualityList.size == 1) {
             listOf(
                 VideoQualityOption("Авто", 0, 0),
@@ -101,7 +108,7 @@ fun TvVideoSettingsDialog(
                 containerColor = colorScheme.surface,
                 focusedContainerColor = colorScheme.surface
             ),
-            modifier = Modifier.widthIn(max = 500.dp)
+            modifier = Modifier.widthIn(max = 560.dp)
         ) {
             Column(
                 modifier = Modifier
@@ -121,7 +128,7 @@ fun TvVideoSettingsDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .focusRestorer(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Button(
                         onClick = { selectedTab = 0 },
@@ -135,7 +142,7 @@ fun TvVideoSettingsDialog(
                             .weight(1f)
                             .focusRequester(tabQualityFocusRequester)
                     ) {
-                        Text("Качество")
+                        Text("Качество", maxLines = 1)
                     }
 
                     Button(
@@ -148,82 +155,169 @@ fun TvVideoSettingsDialog(
                         ),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text("Скорость")
+                        Text("Озвучка", maxLines = 1)
+                    }
+
+                    Button(
+                        onClick = { selectedTab = 2 },
+                        colors = ButtonDefaults.colors(
+                            containerColor = if (selectedTab == 2) colorScheme.surfaceVariant else colorScheme.surface,
+                            contentColor = colorScheme.onSurface,
+                            focusedContainerColor = colorScheme.primary,
+                            focusedContentColor = colorScheme.onPrimary
+                        ),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Скорость", maxLines = 1)
                     }
                 }
 
-                if (selectedTab == 0) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .focusRestorer(),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        availableQualities.forEach { qOption ->
-                            val isSelected = currentQuality == qOption.label
-                            Surface(
-                                onClick = {
-                                    onQualitySelected(qOption.label)
-                                    val params = exoPlayer.trackSelectionParameters.buildUpon()
-                                    if (qOption.label == "Авто" || qOption.height == 0) {
-                                        params.clearVideoSizeConstraints()
-                                            .setForceHighestSupportedBitrate(false)
-                                    } else {
-                                        params.setMaxVideoSize(qOption.width, qOption.height)
-                                            .setForceHighestSupportedBitrate(true)
-                                            .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false)
+                when (selectedTab) {
+                    0 -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRestorer(),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            availableQualities.forEach { qOption ->
+                                val isSelected = currentQuality == qOption.label
+                                Surface(
+                                    onClick = {
+                                        onQualitySelected(qOption.label)
+                                        val params = exoPlayer.trackSelectionParameters.buildUpon()
+                                        if (qOption.label == "Авто" || qOption.height == 0) {
+                                            params.clearVideoSizeConstraints()
+                                                .setForceHighestSupportedBitrate(false)
+                                        } else {
+                                            params.setMaxVideoSize(qOption.width, qOption.height)
+                                                .setForceHighestSupportedBitrate(true)
+                                                .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false)
+                                        }
+                                        exoPlayer.trackSelectionParameters = params.build()
+                                        onDismiss()
+                                    },
+                                    shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(8.dp)),
+                                    colors = ClickableSurfaceDefaults.colors(
+                                        containerColor = if (isSelected) colorScheme.surfaceVariant else colorScheme.surface,
+                                        contentColor = colorScheme.onSurface,
+                                        focusedContainerColor = colorScheme.primary,
+                                        focusedContentColor = colorScheme.onPrimary
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = qOption.label,
+                                        fontSize = 15.sp,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    1 -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRestorer(),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (exoAudioTracks.isNotEmpty()) {
+                                exoAudioTracks.forEach { track ->
+                                    Surface(
+                                        onClick = {
+                                            val override = TrackSelectionOverride(track.group.mediaTrackGroup, listOf(track.trackIndex))
+                                            exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
+                                                .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+                                                .addOverride(override)
+                                                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+                                                .build()
+                                            onDismiss()
+                                        },
+                                        shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(8.dp)),
+                                        colors = ClickableSurfaceDefaults.colors(
+                                            containerColor = if (track.isSelected) colorScheme.surfaceVariant else colorScheme.surface,
+                                            contentColor = colorScheme.onSurface,
+                                            focusedContainerColor = colorScheme.primary,
+                                            focusedContentColor = colorScheme.onPrimary
+                                        ),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = track.label,
+                                            fontSize = 15.sp,
+                                            fontWeight = if (track.isSelected) FontWeight.Bold else FontWeight.Normal,
+                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                                        )
                                     }
-                                    exoPlayer.trackSelectionParameters = params.build()
-                                    onDismiss()
-                                },
-                                shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(8.dp)),
-                                colors = ClickableSurfaceDefaults.colors(
-                                    containerColor = if (isSelected) colorScheme.surfaceVariant else colorScheme.surface,
-                                    contentColor = colorScheme.onSurface,
-                                    focusedContainerColor = colorScheme.primary,
-                                    focusedContentColor = colorScheme.onPrimary
-                                ),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
+                                }
+                            } else if (externalAudioTracks.isNotEmpty()) {
+                                externalAudioTracks.forEach { track ->
+                                    val isSelected = track.id == selectedExternalAudioTrackId
+                                    Surface(
+                                        onClick = {
+                                            onExternalAudioTrackSelected?.invoke(track)
+                                            onDismiss()
+                                        },
+                                        shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(8.dp)),
+                                        colors = ClickableSurfaceDefaults.colors(
+                                            containerColor = if (isSelected) colorScheme.surfaceVariant else colorScheme.surface,
+                                            contentColor = colorScheme.onSurface,
+                                            focusedContainerColor = colorScheme.primary,
+                                            focusedContentColor = colorScheme.onPrimary
+                                        ),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = track.name,
+                                            fontSize = 15.sp,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                                        )
+                                    }
+                                }
+                            } else {
                                 Text(
-                                    text = qOption.label,
-                                    fontSize = 15.sp,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                                    text = "Доступна только одна аудиодорожка",
+                                    color = colorScheme.onSurfaceVariant,
+                                    fontSize = 14.sp,
+                                    modifier = Modifier.padding(vertical = 12.dp)
                                 )
                             }
                         }
                     }
-                } else {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .focusRestorer(),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        val currentSpeed = exoPlayer.playbackParameters.speed
-                        speedList.forEach { speed ->
-                            val isSelected = currentSpeed == speed
-                            Surface(
-                                onClick = {
-                                    exoPlayer.playbackParameters = PlaybackParameters(speed)
-                                    onDismiss()
-                                },
-                                shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(8.dp)),
-                                colors = ClickableSurfaceDefaults.colors(
-                                    containerColor = if (isSelected) colorScheme.surfaceVariant else colorScheme.surface,
-                                    contentColor = colorScheme.onSurface,
-                                    focusedContainerColor = colorScheme.primary,
-                                    focusedContentColor = colorScheme.onPrimary
-                                ),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    text = "${speed}x",
-                                    fontSize = 15.sp,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-                                )
+                    else -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRestorer(),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            val currentSpeed = exoPlayer.playbackParameters.speed
+                            speedList.forEach { speed ->
+                                val isSelected = currentSpeed == speed
+                                Surface(
+                                    onClick = {
+                                        exoPlayer.playbackParameters = PlaybackParameters(speed)
+                                        onDismiss()
+                                    },
+                                    shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(8.dp)),
+                                    colors = ClickableSurfaceDefaults.colors(
+                                        containerColor = if (isSelected) colorScheme.surfaceVariant else colorScheme.surface,
+                                        contentColor = colorScheme.onSurface,
+                                        focusedContainerColor = colorScheme.primary,
+                                        focusedContentColor = colorScheme.onPrimary
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "${speed}x",
+                                        fontSize = 15.sp,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                                    )
+                                }
                             }
                         }
                     }

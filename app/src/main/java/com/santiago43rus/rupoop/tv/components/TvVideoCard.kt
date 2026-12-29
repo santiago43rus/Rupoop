@@ -2,6 +2,7 @@ package com.santiago43rus.rupoop.tv.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -82,8 +83,8 @@ fun TvVideoCard(
         ),
         shape = CardDefaults.shape(shape = RoundedCornerShape(12.dp)),
         border = CardDefaults.border(
-            border = Border(BorderStroke(1.dp, colorScheme.border.copy(alpha = 0.2f))),
-            focusedBorder = Border(BorderStroke(2.dp, colorScheme.primary))
+            border = Border(BorderStroke(1.dp, colorScheme.border.copy(alpha = 0.25f))),
+            focusedBorder = Border(BorderStroke(3.dp, Color.White))
         ),
         colors = CardDefaults.colors(
             containerColor = colorScheme.surfaceVariant,
@@ -180,7 +181,8 @@ fun TvVideoCard(
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        lineHeight = 16.sp
+                        lineHeight = 16.sp,
+                        modifier = if (isFocused) Modifier.basicMarquee(iterations = Int.MAX_VALUE) else Modifier
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     val viewsText = if (video.hits != null && video.hits > 0) formatViewCount(video.hits) else ""

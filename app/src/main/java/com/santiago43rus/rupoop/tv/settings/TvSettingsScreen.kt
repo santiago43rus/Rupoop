@@ -260,6 +260,49 @@ fun TvSettingsScreen(
             }
         }
 
+        // 2.5. ПРЕДПОЧИТАЕМЫЙ ЯЗЫК АУДИО
+        item {
+            val prefAudioState = remember { mutableStateOf(settingsManager.preferredAudioLanguage) }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Предпочитаемый язык аудио", color = colorScheme.primary, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 4.dp))
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth().focusRestorer(),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(listOf("ru" to "Русский", "system" to "Системный", "en" to "Английский", "" to "Оригинал")) { (code, label) ->
+                        val isSelected = prefAudioState.value == code
+                        Surface(
+                            onClick = {
+                                prefAudioState.value = code
+                                settingsManager.preferredAudioLanguage = code
+                                vm.applyPreferredAudioLanguage(code)
+                                val updatedRegistry = registryManager.registry.copy(
+                                    appSettings = registryManager.registry.appSettings.copy(preferredAudioLanguage = code)
+                                )
+                                registryManager.updateRegistry(updatedRegistry)
+                                vm.onRegistryUpdate(updatedRegistry, forceDirect = true)
+                            },
+                            shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(8.dp)),
+                            colors = ClickableSurfaceDefaults.colors(
+                                containerColor = if (isSelected) colorScheme.onSurface else colorScheme.surfaceVariant,
+                                contentColor = if (isSelected) colorScheme.surface else colorScheme.onSurface,
+                                focusedContainerColor = if (isSelected) androidx.compose.ui.graphics.Color(0xFF333333) else com.santiago43rus.rupoop.theme.RupoopRed,
+                                focusedContentColor = androidx.compose.ui.graphics.Color.White
+                            )
+                        ) {
+                            Text(
+                                text = label,
+                                fontSize = 14.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // 3. ЖАНРЫ
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

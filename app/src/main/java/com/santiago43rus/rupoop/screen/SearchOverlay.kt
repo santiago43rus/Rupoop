@@ -15,6 +15,8 @@ import androidx.compose.ui.unit.sp
 import com.santiago43rus.rupoop.AppViewModel
 import com.santiago43rus.rupoop.*
 import com.santiago43rus.rupoop.components.VideoCardItem
+import com.santiago43rus.rupoop.data.SearchDurationFilter
+import com.santiago43rus.rupoop.data.SearchSortOption
 import com.santiago43rus.rupoop.data.SearchSource
 import com.santiago43rus.rupoop.util.extractId
 
@@ -62,6 +64,35 @@ fun SearchOverlay(vm: AppViewModel) {
                             )
                         }
                     )
+                }
+            }
+
+            // Sort & duration filter chips
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                SearchSortOption.entries.forEach { option ->
+                    val isSelected = vm.selectedSearchSortOption == option
+                    FilterChip(
+                        selected = isSelected,
+                        onClick = { vm.selectSearchSortOption(option) },
+                        label = { Text(option.displayName, fontSize = 12.sp) }
+                    )
+                }
+                SearchDurationFilter.entries.forEach { filter ->
+                    if (filter != SearchDurationFilter.ALL || vm.selectedSearchDurationFilter != SearchDurationFilter.ALL) {
+                        val isSelected = vm.selectedSearchDurationFilter == filter
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = { vm.selectSearchDurationFilter(filter) },
+                            label = { Text(filter.displayName, fontSize = 12.sp) }
+                        )
+                    }
                 }
             }
 

@@ -281,30 +281,33 @@ class UniversalVideoParserTest {
     }
 
     @Test
-    fun testCdnVideoHubEpisodeLazyResolution() = runBlocking {
-        val parsed = UniversalVideoParser.parse("https://plapi.cdnvideohub.com/api/v1/player/sv/video/19163582454322")
-        assertNotNull("CdnVideoHub lazy episode resolution should succeed", parsed)
-        assertTrue("Expected playable stream URL, got ${parsed?.streamUrl}",
-            parsed!!.streamUrl.contains(".m3u8") || parsed.streamUrl.contains(".mp4"))
+    fun testVkEcosystemAndMobileSubdomainsRecognized() {
+        assertTrue(VkVideoParser.isVkUrl("https://m.vk.com/video-123_456"))
+        assertTrue(VkVideoParser.isVkUrl("https://m.vkvideo.ru/video-123_456"))
+        assertTrue(VkVideoParser.isVkUrl("https://m.vk.ru/video-123_456"))
+        assertTrue(VkVideoParser.isVkUrl("https://vksport.vk.com/video-123_456"))
+        assertTrue(VkVideoParser.isVkUrl("https://vkclips.ru/clip-123_456"))
+        assertTrue(VkVideoParser.isVkUrl("https://multiqr.ru/abc123"))
+        assertTrue(VkVideoParser.isVkUrl("https://vk.cc/abc123"))
+        assertTrue(OkVideoParser.isOkUrl("https://m.ok.ru/video/1234567890"))
+        assertTrue(OkVideoParser.isOkUrl("https://www.ok.ru/live/1234567890"))
+        assertTrue(UniversalVideoParser.isRutubeUrl("https://m.rutube.ru/video/abcdef123456/"))
+        assertTrue(UniversalVideoParser.isRutubeUrl("https://www.rutube.ru/video/abcdef123456/"))
     }
 
     @Test
-    fun testLiveLordfilmPlaybackExtraction() = runBlocking {
-        val urls = listOf(
-            "https://lordfilm.org/93368-polden.html",
-            "https://lordfilm.org/91308-devochka-kozochka.html",
-            "https://lordfilm.org/11399-chelovek-pauk-2017.html",
-            "https://lordfilm.org/77015-hraniteli-sokrovisch.html",
-            "https://lordserials.online/17905-brak-eto-prekrasno-brak-prekrasen.html",
-            "https://lordserials.bz/8130-cernoe-solnce.html"
-        )
-        for (url in urls) {
-            val parsed = UniversalVideoParser.parse(url)
-            println("Parsed $url -> stream=${parsed?.streamUrl}, episodes=${parsed?.episodes?.size}, tracks=${parsed?.audioTracks?.size}")
-            assertNotNull("Expected stream for $url", parsed)
-            assertTrue("Expected non-blank streamUrl for $url", !parsed?.streamUrl.isNullOrBlank())
-            assertTrue("Expected playable stream (not raw JSON endpoint) for $url: ${parsed?.streamUrl}",
-                parsed!!.streamUrl.contains(".m3u8") || parsed.streamUrl.contains(".mp4") || parsed.streamUrl.contains("okcdn.ru"))
-        }
+    fun testDirectMediaUrlParsingOffline() = runBlocking {
+        val parsed = UniversalVideoParser.parse("https://example.com/hls/movie/master.m3u8")
+        assertNotNull(parsed)
+        assertEquals("https://example.com/hls/movie/master.m3u8", parsed?.streamUrl)
+        assertEquals("Direct", parsed?.sourceName)
+    }
+
+    @Test
+    fun testAgeRestrictionDetection() {
+        val ageHtml = """{"error":"adult_content","message":"Видео для взрослых 18+","is_adult":true}"""
+        assertTrue(VkVideoParser.isAgeRestrictedPayload(ageHtml))
+        val normalHtml = """{"md_title":"Обычное видео","hls":"https://example.com/a.m3u8"}"""
+        assertFalse(VkVideoParser.isAgeRestrictedPayload(normalHtml))
     }
 }

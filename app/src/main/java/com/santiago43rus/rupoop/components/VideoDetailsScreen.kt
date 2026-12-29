@@ -1,6 +1,7 @@
 package com.santiago43rus.rupoop.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -57,15 +58,17 @@ fun VideoDetails(
     var expanded by remember { mutableStateOf(false) }
 
     Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-        // Video Title (Like YouTube, clean bold title)
+        // Video Title (Expandable on tap + marquee fallback for season/episode readability)
         Text(
             text = video?.title ?: "",
             fontSize = 17.sp,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onBackground,
-            maxLines = if (expanded) Int.MAX_VALUE else 2,
+            maxLines = if (expanded) Int.MAX_VALUE else 3,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.clickable { expanded = !expanded }
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { expanded = !expanded }
         )
         
         val isLordfilm = video?.videoUrl?.lowercase()?.let { it.contains("lordfilm") || it.contains("lordserials") } == true
@@ -100,10 +103,23 @@ fun VideoDetails(
             val platformName = video?.videoUrl?.let { PlatformSearchEngineResolver.getPlatformDisplayName(it) } ?: "Rutube"
 
             val isLordfilm = video?.videoUrl?.lowercase()?.let { it.contains("lordfilm") || it.contains("lordserials") } == true
-            val authorToNavigate = if (isLordfilm) {
-                Author(name = "Lordfilm", platform = "LORDFILM")
-            } else {
-                video?.author ?: Author(name = platformName, platform = platformName)
+            val authorToNavigate = when {
+                isLordfilm -> Author(name = "Lordfilm", platform = "LORDFILM")
+                video?.author != null -> video.author.copy(
+                    platform = video.author.platform ?: when (platformName) {
+                        "VK Видео" -> "VK"
+                        "Одноклассники" -> "OK"
+                        else -> "RUTUBE"
+                    }
+                )
+                else -> Author(
+                    name = platformName,
+                    platform = when (platformName) {
+                        "VK Видео" -> "VK"
+                        "Одноклассники" -> "OK"
+                        else -> "RUTUBE"
+                    }
+                )
             }
 
             // Author / Channel and Subscribe Row
@@ -116,7 +132,7 @@ fun VideoDetails(
                 if (isLordfilm) {
                     LordfilmAvatarBadge(
                         size = 36.dp,
-                        modifier = Modifier.clickable(enabled = false) { onAuthorClick(authorToNavigate) }
+                        modifier = Modifier.clickable { onAuthorClick(authorToNavigate) }
                     )
                 } else {
                     val fallbackAvatar = if (platformName == "Одноклассники") "https://ok.ru/favicon.ico"
@@ -128,14 +144,14 @@ fun VideoDetails(
                             .size(36.dp)
                             .clip(CircleShape)
                             .background(Color.Gray.copy(0.3f))
-                            .clickable(enabled = isRutube) { onAuthorClick(authorToNavigate) }
+                            .clickable { onAuthorClick(authorToNavigate) }
                     )
                 }
                 Spacer(Modifier.width(10.dp))
                 Column(
                     Modifier
                         .weight(1f)
-                        .clickable(enabled = isRutube) { onAuthorClick(authorToNavigate) }
+                        .clickable { onAuthorClick(authorToNavigate) }
                 ) {
                     Text(
                         text = if (isLordfilm) "Lordfilm" else (video?.author?.name ?: "Автор"),
@@ -143,7 +159,7 @@ fun VideoDetails(
                         fontWeight = FontWeight.Bold,
                         fontSize = 14.sp,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        modifier = Modifier.basicMarquee(iterations = 1)
                     )
                     Text(
                         text = if (isLordfilm) "Новинки кино и сериалов" else if (isRutube) "Rutube" else platformName,

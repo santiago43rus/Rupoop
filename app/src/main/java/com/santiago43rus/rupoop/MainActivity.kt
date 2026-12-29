@@ -302,8 +302,9 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         appViewModel?.lan?.stop()
-        if (isTv()) {
-            appViewModel?.exoPlayer?.pause()
+        val vm = appViewModel
+        if (isTv() && vm != null && !vm.isBackgroundPlaybackEnabled && !vm.isAudioOnlyMode) {
+            vm.exoPlayer.pause()
         }
     }
 

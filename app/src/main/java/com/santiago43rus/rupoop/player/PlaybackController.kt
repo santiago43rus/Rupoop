@@ -73,7 +73,37 @@ class PlaybackController(
     var currentEpisodeIndex by mutableStateOf(0)
     var availableAudioTracks by mutableStateOf<List<com.santiago43rus.rupoop.parser.AudioTrackSource>>(emptyList())
     var selectedAudioTrackId by mutableStateOf<String?>(null)
+    var pendingAgeGateVideo by mutableStateOf<SearchResult?>(null)
     private var currentVideoHeaders: Map<String, String> = emptyMap()
+
+    fun applyPreferredAudioLanguage(langSetting: String = settingsManager.preferredAudioLanguage) {
+        val resolvedLang = when (langSetting) {
+            "system" -> java.util.Locale.getDefault().language
+            "" -> null
+            else -> langSetting
+        }
+        val params = exoPlayer.trackSelectionParameters.buildUpon()
+        if (resolvedLang != null) {
+            params.setPreferredAudioLanguages(resolvedLang, "ru", "rus")
+        } else {
+            params.setPreferredAudioLanguage(null)
+        }
+        exoPlayer.trackSelectionParameters = params.build()
+    }
+
+    fun confirmAgeGateAndPlay() {
+        val video = pendingAgeGateVideo ?: return
+        pendingAgeGateVideo = null
+        settingsManager.ageVerified18Plus = true
+        playVideo(video, currentVideoList.takeIf { it.isNotEmpty() }, isPlaylistMode, isAudioOnlyMode)
+    }
+
+    fun dismissAgeGate() {
+        pendingAgeGateVideo = null
+        if (playerState != PlayerState.CLOSED && currentVideo == null) {
+            playerState = PlayerState.CLOSED
+        }
+    }
 
     // ── Старт звука и таймера только после первого кадра ──
     // На слабом ТВ декодер и видеоповерхность поднимаются дольше, чем аудио,
@@ -125,6 +155,14 @@ class PlaybackController(
     }.also { player ->
         // Не стартовать сам после prepare: запуск делает releaseFirstFrameGate()
         player.playWhenReady = false
+        val prefLang = settingsManager.preferredAudioLanguage.let {
+            if (it == "system") java.util.Locale.getDefault().language else it
+        }
+        if (prefLang.isNotBlank()) {
+            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                .setPreferredAudioLanguages(prefLang, "ru", "rus")
+                .build()
+        }
         player.addAnalyticsListener(object : AnalyticsListener {
             override fun onRenderedFirstFrame(eventTime: AnalyticsListener.EventTime, output: Any, renderTimeMs: Long) {
                 Log.d("RupoopPlayer", "first frame rendered")
@@ -253,8 +291,15 @@ class PlaybackController(
             try {
                 if (isExternalUrl) {
                     Log.d("RupoopPlayer", "UniversalVideoParser parsing: $rawUrl")
-                    val parsed = withContext(Dispatchers.IO) { UniversalVideoParser.parse(rawUrl) }
-                    Log.d("RupoopPlayer", "UniversalVideoParser result: streamUrl=${parsed?.streamUrl}, headers=${parsed?.headers}")
+                    val ageConfirmed = settingsManager.ageVerified18Plus
+                    val parsed = withContext(Dispatchers.IO) {
+                        UniversalVideoParser.parse(rawUrl, ageConfirmed = ageConfirmed)
+                    }
+                    Log.d("RupoopPlayer", "UniversalVideoParser result: streamUrl=${parsed?.streamUrl}, ageRestricted=${parsed?.isAgeRestricted}, headers=${parsed?.headers}")
+                    if (parsed != null && parsed.isAgeRestricted && !ageConfirmed && parsed.streamUrl.isBlank()) {
+                        pendingAgeGateVideo = video
+                        return@launch
+                    }
                     if (parsed != null && parsed.streamUrl.isNotBlank()) {
                         currentEpisodes = parsed.episodes
                         currentEpisodeIndex = 0

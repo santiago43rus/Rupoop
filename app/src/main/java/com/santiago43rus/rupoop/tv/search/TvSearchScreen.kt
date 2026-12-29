@@ -34,7 +34,9 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.*
+import com.santiago43rus.rupoop.data.SearchDurationFilter
 import com.santiago43rus.rupoop.data.SearchResult
+import com.santiago43rus.rupoop.data.SearchSortOption
 import com.santiago43rus.rupoop.data.SearchSource
 import com.santiago43rus.rupoop.data.WatchHistoryItem
 import com.santiago43rus.rupoop.tv.components.TvRow
@@ -57,6 +59,10 @@ fun TvSearchScreen(
     onCloseSearch: (() -> Unit)? = null,
     onVideoSelected: (SearchResult, List<SearchResult>) -> Unit,
     onVideoMenuClick: (SearchResult) -> Unit,
+    selectedSortOption: SearchSortOption = SearchSortOption.RELEVANCE,
+    onSortOptionSelect: (SearchSortOption) -> Unit = {},
+    selectedDurationFilter: SearchDurationFilter = SearchDurationFilter.ALL,
+    onDurationFilterSelect: (SearchDurationFilter) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -267,6 +273,55 @@ fun TvSearchScreen(
                         fontSize = 14.sp,
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                    )
+                }
+            }
+        }
+
+        // Сортировка и фильтр по длительности
+        LazyRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .focusRestorer(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            items(SearchSortOption.entries) { option ->
+                val isSelected = selectedSortOption == option
+                Surface(
+                    onClick = { onSortOptionSelect(option) },
+                    shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(8.dp)),
+                    colors = ClickableSurfaceDefaults.colors(
+                        containerColor = if (isSelected) colorScheme.primaryContainer else colorScheme.surfaceVariant,
+                        contentColor = if (isSelected) colorScheme.onPrimaryContainer else colorScheme.onSurface,
+                        focusedContainerColor = colorScheme.primary,
+                        focusedContentColor = colorScheme.onPrimary
+                    )
+                ) {
+                    Text(
+                        text = option.displayName,
+                        fontSize = 13.sp,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
+            }
+            items(SearchDurationFilter.entries) { filter ->
+                val isSelected = selectedDurationFilter == filter
+                Surface(
+                    onClick = { onDurationFilterSelect(filter) },
+                    shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(8.dp)),
+                    colors = ClickableSurfaceDefaults.colors(
+                        containerColor = if (isSelected) colorScheme.secondaryContainer else colorScheme.surfaceVariant,
+                        contentColor = if (isSelected) colorScheme.onSecondaryContainer else colorScheme.onSurface,
+                        focusedContainerColor = colorScheme.primary,
+                        focusedContentColor = colorScheme.onPrimary
+                    )
+                ) {
+                    Text(
+                        text = filter.displayName,
+                        fontSize = 13.sp,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                     )
                 }
             }

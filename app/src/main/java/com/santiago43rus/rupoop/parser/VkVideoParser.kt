@@ -33,30 +33,84 @@ object VkVideoParser {
 
     fun isVkUrl(url: String): Boolean {
         val lower = url.lowercase()
-        return lower.contains("vk.com") || lower.contains("vk.ru") || lower.contains("vkvideo.ru")
+        return lower.contains("vk.com") ||
+                lower.contains("vk.ru") ||
+                lower.contains("vkvideo.ru") ||
+                lower.contains("vksport.vk.com") ||
+                lower.contains("vkclips.ru") ||
+                lower.contains("multiqr.ru") ||
+                lower.contains("vk.cc")
     }
 
-    suspend fun parse(url: String): ParsedVideo? = withContext(Dispatchers.IO) {
+    internal fun isAgeRestrictedPayload(body: String): Boolean {
+        val lower = body.lowercase()
+        return lower.contains("adult_content") ||
+                lower.contains("\"is_adult\":true") ||
+                lower.contains("\"is_adult\":1") ||
+                lower.contains("\"adult\":1") ||
+                lower.contains("\"age_restriction\":18") ||
+                lower.contains("для взрослых") ||
+                lower.contains("возрастное ограничение") ||
+                lower.contains("подтвердите, что вам исполнилось 18") ||
+                lower.contains("18+ для просмотра")
+    }
+
+    private fun resolveShortUrlIfNeeded(url: String): String {
+        val lower = url.lowercase()
+        if (!lower.contains("vk.cc") && !lower.contains("multiqr.ru")) return url
+        return try {
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", USER_AGENT)
+                .head()
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                resp.request.url.toString()
+            }
+        } catch (_: Exception) {
+            url
+        }
+    }
+
+    suspend fun parse(url: String, ageConfirmed: Boolean = false): ParsedVideo? = withContext(Dispatchers.IO) {
         try {
-            val normalizedUrl = normalizeVkUrl(url)
+            val normalizedUrl = resolveShortUrlIfNeeded(normalizeVkUrl(url))
             val (oid, id, hash) = extractVkVideoParams(normalizedUrl)
+            var sawAgeGate = false
 
             // Method 1: Use VK AJAX API (al_video.php) - the most reliable method
             if (oid != null && id != null) {
-                val ajaxResult = fetchFromAlVideo(oid, id, normalizedUrl)
+                val (ajaxResult, ageGate) = fetchFromAlVideo(oid, id, normalizedUrl, ageConfirmed)
+                if (ageGate) sawAgeGate = true
                 if (ajaxResult != null) return@withContext ajaxResult
             }
 
             // Method 2: Use VK Video Ext Embed
             if (oid != null && id != null) {
-                val embedUrl = "https://vk.com/video_ext.php?oid=$oid&id=$id" + (if (!hash.isNullOrEmpty()) "&hash=$hash" else "")
-                val embedResult = fetchFromHtml(embedUrl, normalizedUrl)
+                val confirmParam = if (ageConfirmed) "&confirm=1&adult=1&age_confirmed=1" else ""
+                val embedUrl = "https://vk.com/video_ext.php?oid=$oid&id=$id" +
+                        (if (!hash.isNullOrEmpty()) "&hash=$hash" else "") +
+                        confirmParam
+                val (embedResult, ageGate) = fetchFromHtml(embedUrl, normalizedUrl, ageConfirmed)
+                if (ageGate) sawAgeGate = true
                 if (embedResult != null) return@withContext embedResult
             }
 
             // Method 3: Load page HTML directly
-            val pageResult = fetchFromHtml(normalizedUrl, normalizedUrl)
+            val (pageResult, ageGate) = fetchFromHtml(normalizedUrl, normalizedUrl, ageConfirmed)
+            if (ageGate) sawAgeGate = true
             if (pageResult != null) return@withContext pageResult
+
+            if (sawAgeGate && !ageConfirmed) {
+                return@withContext ParsedVideo(
+                    videoUrl = normalizedUrl,
+                    streamUrl = "",
+                    title = "Видео 18+ (Для взрослых)",
+                    authorName = "VK Видео",
+                    sourceName = "VK",
+                    isAgeRestricted = true
+                )
+            }
 
             Log.w(TAG, "All VK parsing methods failed for $url")
             null
@@ -66,27 +120,40 @@ object VkVideoParser {
         }
     }
 
-    private fun fetchFromAlVideo(oid: String, id: String, originalUrl: String): ParsedVideo? {
+    private fun fetchFromAlVideo(
+        oid: String,
+        id: String,
+        originalUrl: String,
+        ageConfirmed: Boolean
+    ): Pair<ParsedVideo?, Boolean> {
         try {
-            val formBody = FormBody.Builder()
+            val formBuilder = FormBody.Builder()
                 .add("act", "show")
                 .add("al", "1")
                 .add("video", "${oid}_$id")
-                .build()
+            if (ageConfirmed) {
+                formBuilder.add("confirm", "1")
+                formBuilder.add("adult", "1")
+                formBuilder.add("age_confirmed", "1")
+                formBuilder.add("module", "video")
+            }
 
-            val request = Request.Builder()
+            val reqBuilder = Request.Builder()
                 .url("https://vk.com/al_video.php")
                 .header("User-Agent", USER_AGENT)
                 .header("X-Requested-With", "XMLHttpRequest")
                 .header("Referer", "https://vk.com/")
-                .post(formBody)
-                .build()
+            if (ageConfirmed) {
+                reqBuilder.header("Cookie", "remixage_confirmed=1; remixadult=1")
+            }
+            val request = reqBuilder.post(formBuilder.build()).build()
 
             val response = httpClient.newCall(request).execute()
-            if (!response.isSuccessful) return null
+            if (!response.isSuccessful) return null to false
             val body = response.body.string()
 
-            val streamUrl = extractStreamUrl(body) ?: return null
+            val ageRestricted = isAgeRestrictedPayload(body)
+            val streamUrl = extractStreamUrl(body) ?: return null to ageRestricted
 
             var title = extractRegex(body, """["']md_title["']\s*:\s*["']([^"']+)["']""")
                 ?: extractRegex(body, """<!title>(.*?)<!>""")
@@ -128,28 +195,37 @@ object VkVideoParser {
                     "User-Agent" to USER_AGENT,
                     "Referer" to "https://vk.com/"
                 ),
-                sourceName = "VK"
-            )
+                sourceName = "VK",
+                isAgeRestricted = ageRestricted
+            ) to ageRestricted
         } catch (e: Exception) {
             Log.w(TAG, "al_video.php failed for ${oid}_$id", e)
-            return null
+            return null to false
         }
     }
 
-    private fun fetchFromHtml(targetUrl: String, originalUrl: String): ParsedVideo? {
+    private fun fetchFromHtml(
+        targetUrl: String,
+        originalUrl: String,
+        ageConfirmed: Boolean
+    ): Pair<ParsedVideo?, Boolean> {
         try {
-            val request = Request.Builder()
+            val reqBuilder = Request.Builder()
                 .url(targetUrl)
                 .header("User-Agent", USER_AGENT)
                 .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
                 .header("Accept-Language", "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7")
-                .build()
+            if (ageConfirmed) {
+                reqBuilder.header("Cookie", "remixage_confirmed=1; remixadult=1")
+            }
+            val request = reqBuilder.build()
 
             val response = httpClient.newCall(request).execute()
-            if (!response.isSuccessful) return null
+            if (!response.isSuccessful) return null to false
             val html = response.body.string()
 
-            val streamUrl = extractStreamUrl(html) ?: return null
+            val ageRestricted = isAgeRestrictedPayload(html)
+            val streamUrl = extractStreamUrl(html) ?: return null to ageRestricted
 
             var title = extractMetaContent(html, "og:title")
                 ?: extractTagContent(html, "title")
@@ -187,11 +263,12 @@ object VkVideoParser {
                     "User-Agent" to USER_AGENT,
                     "Referer" to "https://vk.com/"
                 ),
-                sourceName = "VK"
-            )
+                sourceName = "VK",
+                isAgeRestricted = ageRestricted
+            ) to ageRestricted
         } catch (e: Exception) {
             Log.w(TAG, "fetchFromHtml failed for $targetUrl", e)
-            return null
+            return null to false
         }
     }
 

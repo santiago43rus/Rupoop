@@ -274,6 +274,37 @@ fun SettingsScreen(
                 )
             }
 
+            var preferredAudioLang by remember { mutableStateOf(settingsManager.preferredAudioLanguage) }
+            Text("Предпочитаемый язык аудио", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf("ru" to "Русский", "system" to "Системный", "en" to "Английский", "" to "Оригинал").forEach { (code, label) ->
+                    FilterChip(
+                        selected = preferredAudioLang == code,
+                        onClick = {
+                            preferredAudioLang = code
+                            settingsManager.preferredAudioLanguage = code
+                            vm.applyPreferredAudioLanguage(code)
+                            val updatedRegistry = registryManager.registry.copy(
+                                appSettings = registryManager.registry.appSettings.copy(preferredAudioLanguage = code)
+                            )
+                            registryManager.updateRegistry(updatedRegistry)
+                            vm.onRegistryUpdate(updatedRegistry, forceDirect = true)
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.onBackground,
+                            selectedLabelColor = MaterialTheme.colorScheme.background
+                        ),
+                        label = { Text(label, fontSize = 12.sp) }
+                    )
+                }
+            }
+
             var doubleTapSeek by remember { mutableIntStateOf(settingsManager.doubleTapSeekDuration) }
             Text("Время перемотки (двойное касание)", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

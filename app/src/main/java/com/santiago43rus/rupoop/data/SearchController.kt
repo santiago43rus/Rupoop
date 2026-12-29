@@ -26,6 +26,21 @@ enum class SearchSource(val displayName: String) {
     LORDFILM("Lordfilm")
 }
 
+enum class SearchSortOption(val displayName: String, val rutubeOrdering: String?) {
+    RELEVANCE("По релевантности", null),
+    NEWEST("Сначала новые", "-created_ts"),
+    OLDEST("Сначала старые", "created_ts"),
+    MOST_VIEWED("По просмотрам", "-hits"),
+    LONGEST("По длительности", "-duration")
+}
+
+enum class SearchDurationFilter(val displayName: String) {
+    ALL("Любая"),
+    SHORT("< 4 мин"),
+    MEDIUM("4–20 мин"),
+    LONG("> 20 мин")
+}
+
 class SearchController(
     private val scope: CoroutineScope,
     private val registryManager: UserRegistryManager,
@@ -48,9 +63,48 @@ class SearchController(
     var searchSuggestions by mutableStateOf<List<String>>(emptyList())
     var isSearchExpanded by mutableStateOf(false)
     var searchSortOrder by mutableStateOf<String?>(null) // null = default, "-created_ts" = newest
+    var selectedSortOption by mutableStateOf(SearchSortOption.RELEVANCE)
+    var selectedDurationFilter by mutableStateOf(SearchDurationFilter.ALL)
     var selectedSearchSource by mutableStateOf(SearchSource.ALL)
     var isSearching by mutableStateOf(false)
     var searchError by mutableStateOf(false)
+
+    private var lastRawResults: List<SearchResult> = emptyList()
+
+    fun selectSortOption(option: SearchSortOption) {
+        selectedSortOption = option
+        searchSortOrder = option.rutubeOrdering
+        if (lastRawResults.isNotEmpty()) {
+            val refined = applySortAndDurationFilter(lastRawResults)
+            updateSearchStates(searchQuery, refined, searchSortOrder, false, true)
+        } else if (searchQuery.isNotBlank()) {
+            performSearch(searchQuery, option.rutubeOrdering)
+        }
+    }
+
+    fun selectDurationFilter(filter: SearchDurationFilter) {
+        selectedDurationFilter = filter
+        if (lastRawResults.isNotEmpty()) {
+            val refined = applySortAndDurationFilter(lastRawResults)
+            updateSearchStates(searchQuery, refined, searchSortOrder, false, true)
+        }
+    }
+
+    internal fun applySortAndDurationFilter(items: List<SearchResult>): List<SearchResult> {
+        val filtered = when (selectedDurationFilter) {
+            SearchDurationFilter.ALL -> items
+            SearchDurationFilter.SHORT -> items.filter { (it.duration ?: 0) in 1..240 }
+            SearchDurationFilter.MEDIUM -> items.filter { (it.duration ?: 0) in 241..1200 }
+            SearchDurationFilter.LONG -> items.filter { (it.duration ?: 0) > 1200 }
+        }
+        return when (selectedSortOption) {
+            SearchSortOption.RELEVANCE -> filtered
+            SearchSortOption.NEWEST -> filtered.sortedByDescending { it.publicationTs ?: it.createdTs ?: "" }
+            SearchSortOption.OLDEST -> filtered.sortedBy { it.publicationTs ?: it.createdTs ?: "9999" }
+            SearchSortOption.MOST_VIEWED -> filtered.sortedByDescending { it.hits ?: 0 }
+            SearchSortOption.LONGEST -> filtered.sortedByDescending { it.duration ?: 0 }
+        }
+    }
 
     fun updateSearchQuery(query: String) {
         searchQuery = query
@@ -92,17 +146,19 @@ class SearchController(
                 try {
                     val newResults = executeMultiSourceSearch(searchQuery, searchSortOrder, source)
                     val filteredResults = filterHiddenAndDisliked(newResults)
+                    lastRawResults = filteredResults
+                    val finalResults = applySortAndDurationFilter(filteredResults)
 
                     val currentStack = getSearchStacks()[requestNav] ?: mutableListOf()
                     if (currentStack.isNotEmpty()) {
-                        currentStack[currentStack.size - 1] = NavigationController.SearchState(searchQuery, filteredResults, searchSortOrder)
+                        currentStack[currentStack.size - 1] = NavigationController.SearchState(searchQuery, finalResults, searchSortOrder)
                     } else {
-                        currentStack.add(NavigationController.SearchState(searchQuery, filteredResults, searchSortOrder))
+                        currentStack.add(NavigationController.SearchState(searchQuery, finalResults, searchSortOrder))
                     }
                     getSearchStacks()[requestNav] = currentStack
 
                     if (getCurrentNav() == requestNav) {
-                        updateSearchStates(searchQuery, filteredResults, searchSortOrder, false, true)
+                        updateSearchStates(searchQuery, finalResults, searchSortOrder, false, true)
                     }
                     searchError = false
                 } catch (e: Exception) {
@@ -149,13 +205,15 @@ class SearchController(
             try {
                 val searchResults = executeMultiSourceSearch(trimmed, ordering, selectedSearchSource)
                 val filteredResults = filterHiddenAndDisliked(searchResults)
+                lastRawResults = filteredResults
+                val finalResults = applySortAndDurationFilter(filteredResults)
 
                 val currentStack = getSearchStacks()[requestNav] ?: mutableListOf()
-                currentStack.add(NavigationController.SearchState(trimmed, filteredResults, ordering))
+                currentStack.add(NavigationController.SearchState(trimmed, finalResults, ordering))
                 getSearchStacks()[requestNav] = currentStack
 
                 if (getCurrentNav() == requestNav) {
-                    updateSearchStates(trimmed, filteredResults, ordering, false, true)
+                    updateSearchStates(trimmed, finalResults, ordering, false, true)
                 }
                 searchError = false
             } catch (e: Exception) {

@@ -142,6 +142,7 @@ data class AppSettings(
     val showDownloadNotifications: Boolean = true,
     val isEasterEggUnlocked: Boolean = false,
     val pipEnabled: Boolean = true,
+    val preferredAudioLanguage: String = "ru",
     val updatedAt: Long = 0L
 )
 
