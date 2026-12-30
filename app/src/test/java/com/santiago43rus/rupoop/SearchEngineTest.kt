@@ -180,4 +180,100 @@ class SearchEngineTest {
         assertEquals("Хабеас корпус", parsedShow[0].title)
         assertEquals("https://lordserial.show/12299-habeas-corpus.html", parsedShow[0].videoUrl)
     }
+
+    @Test
+    fun testVkChannelVideosParsingAndOwnerIdExtraction() {
+        val mockChannelBody = """
+            {"payload":[0,[{"uploaded":{"list":[
+                [-66746959,456245045,"https:\/\/sun1-24.userapi.com\/thumb1.jpg","Тестовое видео 1",16384,"30:10","","","<a href='https:\/\/vkvideo.ru\/@prohitec'>Pro Hi-Tech<\/a>",1798116571,4335,"",0,"",{},"","","","",1810,"\/video-66746959_456245045","","",0,"","","","","","",-1,"","","","","","","","https:\/\/vkvideo.ru\/@prohitec"],
+                [-66746959,456245044,"https:\/\/sun1-24.userapi.com\/thumb2.jpg","Тестовое видео 2",16384,"10:00","","","<a href='https:\/\/vkvideo.ru\/@prohitec'>Pro Hi-Tech<\/a>",1798000000,1200,"",0,"",{},"","","","",600,"\/video-66746959_456245044","","",0,"","","","","","",-1,"","","","","","","","https:\/\/vkvideo.ru\/@prohitec"]
+            ],"count":2,"total":2}}]]}
+        """.trimIndent()
+
+        val defaultAuthor = com.santiago43rus.rupoop.data.Author(
+            id = -66746959L,
+            name = "Pro Hi-Tech",
+            avatarUrl = "https://sun9-2.userapi.com/ava.jpg?ava=1",
+            platform = "VK",
+            url = "https://vkvideo.ru/@prohitec"
+        )
+        val page = VkSearchEngine.parseChannelVideosResponse(mockChannelBody, offset = 0, defaultAuthor = defaultAuthor)
+        assertEquals(2, page.videos.size)
+        assertFalse(page.hasMore)
+        assertEquals("https://vk.com/video-66746959_456245045", page.videos[0].videoUrl)
+        assertEquals(-66746959L, page.videos[0].author?.id)
+        assertEquals("Pro Hi-Tech", page.videos[0].author?.name)
+        assertEquals("https://sun9-2.userapi.com/ava.jpg?ava=1", page.videos[0].author?.avatarUrl)
+        assertEquals("https://vkvideo.ru/@prohitec", page.videos[0].author?.url)
+        assertEquals(1810, page.videos[0].duration)
+        assertEquals(4335, page.videos[0].hits)
+
+        assertEquals(-12345L, VkSearchEngine.extractOwnerIdFromUrl("https://vk.com/club12345"))
+        assertEquals(-67890L, VkSearchEngine.extractOwnerIdFromUrl("https://vk.com/public67890"))
+        assertEquals(54321L, VkSearchEngine.extractOwnerIdFromUrl("https://vk.com/id54321"))
+        assertEquals(-66746959L, VkSearchEngine.extractOwnerIdFromUrl("https://vk.com/video-66746959_456245045"))
+    }
+
+    @Test
+    fun testOkSearchOwnerMetadataAndChannelCardParsing() {
+        val searchHtml = """
+            <html><body>
+                <video-search-result data-props="{&quot;videos&quot;:{&quot;list&quot;:[{&quot;movie&quot;:{&quot;id&quot;:&quot;18473582856896&quot;,&quot;title&quot;:&quot;Новости дня&quot;,&quot;thumbnail&quot;:{&quot;big&quot;:&quot;https://iv.okcdn.ru/t.jpg&quot;},&quot;duration&quot;:60000,&quot;totalViews&quot;:1014,&quot;createdMs&quot;:1700000000000},&quot;owner&quot;:{&quot;group&quot;:{&quot;uid&quot;:&quot;50657161838784&quot;,&quot;href&quot;:&quot;/kpru&quot;,&quot;name&quot;:&quot;Комсомольская правда&quot;,&quot;imageUrl&quot;:&quot;https://vki999.okcdn.ru/i?r=abc&quot;},&quot;url&quot;:&quot;/kpru/video/all&quot;}}]}}">
+                </video-search-result>
+            </body></html>
+        """.trimIndent()
+        val searchResults = OkSearchEngine.parseSearchHtml(searchHtml)
+        assertEquals(1, searchResults.size)
+        assertEquals(50657161838784L, searchResults[0].author?.id)
+        assertEquals("https://vki999.okcdn.ru/i?r=abc", searchResults[0].author?.avatarUrl)
+        assertEquals("https://ok.ru/kpru/video/all", searchResults[0].author?.url)
+
+        val channelHtml = """
+            <div data-url="/dk?cmd=AltGroupVideoMoviesPagingBlock&amp;st.cmd=altGroupVideoAll&amp;st.groupId=50657161838784" data-module="Loader" data-last-element="1798529405960">
+                <div class="video-card">
+                    <div data-movie-id="18473582856896" data-options="{&quot;poster&quot;:&quot;https://iv.okcdn.ru/i?r=p1\u0026fn=external_8&quot;}">
+                        <img src="https://iv.okcdn.ru/i?r=p1&amp;fn=external_8" alt="Первое видео канала" class="vid-card_img">
+                        <div class="vid-card_duration">01:00</div>
+                    </div>
+                    <div class="video-card_n-w">
+                        <a class="video-card_n ellip" href="#" title="Первое видео канала">Первое видео канала</a>
+                        <div class="video-card_info"><span class="video-card_info_i">1&nbsp;014&nbsp;просмотров</span></div>
+                    </div>
+                </div>
+                <div class="video-card">
+                    <div data-movie-id="18464977324736" data-options="{&quot;poster&quot;:&quot;https://iv.okcdn.ru/i?r=p2\u0026fn=external_8&quot;}">
+                        <img src="https://iv.okcdn.ru/i?r=p2&amp;fn=external_8" alt="Второе видео канала" class="vid-card_img">
+                        <div class="vid-card_duration">02:52</div>
+                    </div>
+                    <div class="video-card_n-w">
+                        <a class="video-card_n ellip" href="#" title="Второе видео канала">Второе видео канала</a>
+                        <div class="video-card_info"><span class="video-card_info_i">58&nbsp;945&nbsp;просмотров</span></div>
+                    </div>
+                </div>
+            </div>
+        """.trimIndent()
+
+        val (groupId, lastElem) = OkSearchEngine.extractPagingMeta(channelHtml)
+        assertEquals("50657161838784", groupId)
+        assertEquals("1798529405960", lastElem)
+
+        val defaultAuthor = com.santiago43rus.rupoop.data.Author(
+            id = 50657161838784L,
+            name = "Комсомольская правда",
+            avatarUrl = "https://vki999.okcdn.ru/i?r=abc",
+            platform = "OK",
+            url = "https://ok.ru/kpru/video/all"
+        )
+        val cards = OkSearchEngine.parseChannelVideoCards(channelHtml, defaultAuthor)
+        assertEquals(2, cards.size)
+        assertEquals("https://ok.ru/video/18473582856896", cards[0].videoUrl)
+        assertEquals("Первое видео канала", cards[0].title)
+        assertEquals("https://iv.okcdn.ru/i?r=p1&fn=external_8", cards[0].thumbnailUrl)
+        assertEquals(60, cards[0].duration)
+        assertEquals(1014, cards[0].hits)
+        assertEquals("https://vki999.okcdn.ru/i?r=abc", cards[0].author?.avatarUrl)
+        assertEquals("https://ok.ru/video/18464977324736", cards[1].videoUrl)
+        assertEquals(172, cards[1].duration)
+        assertEquals(58945, cards[1].hits)
+    }
 }

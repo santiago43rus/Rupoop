@@ -76,12 +76,93 @@ object SearchHttpClient {
         })
         .build()
 
+    /** Thread-safe cookie-aware client shared by OK.ru search and channel paging. */
+    val okClient: OkHttpClient = baseClient.newBuilder()
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(8, TimeUnit.SECONDS)
+        .cookieJar(object : CookieJar {
+            private val cookieStore = ConcurrentHashMap<String, MutableList<Cookie>>()
+            override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
+                if (cookies.isEmpty()) return
+                val list = cookieStore.computeIfAbsent(url.host) { mutableListOf() }
+                synchronized(list) {
+                    cookies.forEach { incoming ->
+                        list.removeAll { it.name == incoming.name && it.path == incoming.path }
+                        list.add(incoming)
+                    }
+                }
+            }
+            override fun loadForRequest(url: HttpUrl): List<Cookie> {
+                val list = cookieStore[url.host] ?: return emptyList()
+                return synchronized(list) { list.toList() }
+            }
+        })
+        .build()
+
     /** Parser client with slightly more headroom for slow streaming embeds. */
     val parserClient: OkHttpClient = baseClient.newBuilder()
         .connectTimeout(6, TimeUnit.SECONDS)
         .readTimeout(8, TimeUnit.SECONDS)
         .build()
 }
+
+data class HttpTextResponseWithHeaders(
+    val isSuccessful: Boolean,
+    val code: Int,
+    val finalHost: String,
+    val finalUrl: String,
+    val body: String,
+    val headers: Map<String, String>
+)
+
+suspend fun OkHttpClient.fetchTextWithHeadersCancellable(request: Request): HttpTextResponseWithHeaders =
+    suspendCancellableCoroutine { cont ->
+        val call = newCall(request)
+        cont.invokeOnCancellation {
+            call.cancel()
+        }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                if (cont.isActive) {
+                    cont.resumeWithException(e)
+                }
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                if (!cont.isActive) {
+                    response.close()
+                    return
+                }
+                try {
+                    response.use { resp ->
+                        val url = resp.request.url
+                        val finalHost = "${url.scheme}://${url.host}"
+                        val body = if (resp.isSuccessful) resp.body.string() else ""
+                        val headerMap = HashMap<String, String>(resp.headers.size)
+                        for (i in 0 until resp.headers.size) {
+                            headerMap[resp.headers.name(i).lowercase()] = resp.headers.value(i)
+                        }
+                        if (cont.isActive) {
+                            cont.resume(
+                                HttpTextResponseWithHeaders(
+                                    isSuccessful = resp.isSuccessful,
+                                    code = resp.code,
+                                    finalHost = finalHost,
+                                    finalUrl = url.toString(),
+                                    body = body,
+                                    headers = headerMap
+                                )
+                            )
+                        }
+                    }
+                } catch (e: IOException) {
+                    if (cont.isActive) {
+                        cont.resumeWithException(e)
+                    }
+                }
+            }
+        })
+    }
 
 /**
  * Executes an OkHttp [Request] asynchronously with instant cancellation propagation:

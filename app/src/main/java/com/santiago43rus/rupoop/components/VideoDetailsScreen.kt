@@ -103,6 +103,8 @@ fun VideoDetails(
             val platformName = video?.videoUrl?.let { PlatformSearchEngineResolver.getPlatformDisplayName(it) } ?: "Rutube"
 
             val isLordfilm = video?.videoUrl?.lowercase()?.let { it.contains("lordfilm") || it.contains("lordserials") } == true
+            val isOk = video?.videoUrl?.lowercase()?.let { it.contains("ok.ru") || it.contains("odnoklassniki.ru") } == true
+            val isChannelClickable = !isLordfilm && !isOk
             val authorToNavigate = when {
                 isLordfilm -> Author(name = "Lordfilm", platform = "LORDFILM")
                 video?.author != null -> video.author.copy(
@@ -130,10 +132,7 @@ fun VideoDetails(
                     .padding(vertical = 4.dp)
             ) {
                 if (isLordfilm) {
-                    LordfilmAvatarBadge(
-                        size = 36.dp,
-                        modifier = Modifier.clickable { onAuthorClick(authorToNavigate) }
-                    )
+                    LordfilmAvatarBadge(size = 36.dp)
                 } else {
                     val fallbackAvatar = if (platformName == "Одноклассники") "https://ok.ru/favicon.ico"
                         else "https://rutube.ru/static/img/default-avatar.png"
@@ -144,14 +143,14 @@ fun VideoDetails(
                             .size(36.dp)
                             .clip(CircleShape)
                             .background(Color.Gray.copy(0.3f))
-                            .clickable { onAuthorClick(authorToNavigate) }
+                            .then(if (isChannelClickable) Modifier.clickable { onAuthorClick(authorToNavigate) } else Modifier)
                     )
                 }
                 Spacer(Modifier.width(10.dp))
                 Column(
                     Modifier
                         .weight(1f)
-                        .clickable { onAuthorClick(authorToNavigate) }
+                        .then(if (isChannelClickable) Modifier.clickable { onAuthorClick(authorToNavigate) } else Modifier)
                 ) {
                     Text(
                         text = if (isLordfilm) "Lordfilm" else (video?.author?.name ?: "Автор"),

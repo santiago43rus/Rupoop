@@ -75,8 +75,15 @@ fun SubscriptionsScreen(
                             contentPadding = PaddingValues(horizontal = 12.dp)
                         ) {
                             items(userRegistry.subscriptions) { author ->
+                                val isClickableChannel = !author.platform.equals("OK", ignoreCase = true) &&
+                                    !author.platform.equals("LORDFILM", ignoreCase = true) &&
+                                    author.url?.lowercase()?.let { !it.contains("ok.ru") && !it.contains("odnoklassniki.ru") } != false &&
+                                    author.avatarUrl?.lowercase()?.let { !it.contains("ok.ru") && !it.contains("okcdn") } != false
                                 Column(
-                                    Modifier.padding(end = 16.dp).width(70.dp).clickable { onAuthorClick(author) },
+                                    Modifier
+                                        .padding(end = 16.dp)
+                                        .width(70.dp)
+                                        .then(if (isClickableChannel) Modifier.clickable { onAuthorClick(author) } else Modifier),
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
                                     AsyncImage(
@@ -121,8 +128,15 @@ fun SubscriptionsScreen(
                             contentPadding = PaddingValues(horizontal = 12.dp)
                         ) {
                             items(userRegistry.subscriptions) { author ->
+                                val isClickableChannel = !author.platform.equals("OK", ignoreCase = true) &&
+                                    !author.platform.equals("LORDFILM", ignoreCase = true) &&
+                                    author.url?.lowercase()?.let { !it.contains("ok.ru") && !it.contains("odnoklassniki.ru") } != false &&
+                                    author.avatarUrl?.lowercase()?.let { !it.contains("ok.ru") && !it.contains("okcdn") } != false
                                 Column(
-                                    Modifier.padding(end = 16.dp).width(70.dp).clickable { onAuthorClick(author) },
+                                    Modifier
+                                        .padding(end = 16.dp)
+                                        .width(70.dp)
+                                        .then(if (isClickableChannel) Modifier.clickable { onAuthorClick(author) } else Modifier),
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
                                     AsyncImage(

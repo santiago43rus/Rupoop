@@ -127,6 +127,9 @@ fun TvVideoInfoPanel(
                         fontSize = 22.sp,
                         fontWeight = FontWeight.Bold
                     )
+                    val videoUrlLower = currentVideo.videoUrl.lowercase()
+                    val isLordfilm = videoUrlLower.contains("lordfilm") || videoUrlLower.contains("lordserials")
+                    val isOk = videoUrlLower.contains("ok.ru") || videoUrlLower.contains("odnoklassniki.ru")
                     currentVideo.author?.let { author ->
                         Row(
                             modifier = Modifier.onPreviewKeyEvent { event ->
@@ -138,21 +141,35 @@ fun TvVideoInfoPanel(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Surface(
-                                onClick = { onAuthorClick(author) },
-                                shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(8.dp)),
-                                colors = ClickableSurfaceDefaults.colors(
-                                    containerColor = colorScheme.surfaceVariant,
-                                    contentColor = colorScheme.onSurface,
-                                    focusedContainerColor = colorScheme.surfaceVariant,
-                                    focusedContentColor = colorScheme.onSurface
-                                )
-                            ) {
-                                Text(
-                                    text = "Канал: ${author.name}",
-                                    fontSize = 15.sp,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                                )
+                            if (isLordfilm || isOk) {
+                                Box(
+                                    modifier = Modifier
+                                        .background(colorScheme.surfaceVariant, RoundedCornerShape(8.dp))
+                                ) {
+                                    Text(
+                                        text = "Канал: ${if (isLordfilm) "Lordfilm" else author.name}",
+                                        color = colorScheme.onSurface,
+                                        fontSize = 15.sp,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                    )
+                                }
+                            } else {
+                                Surface(
+                                    onClick = { onAuthorClick(author) },
+                                    shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(8.dp)),
+                                    colors = ClickableSurfaceDefaults.colors(
+                                        containerColor = colorScheme.surfaceVariant,
+                                        contentColor = colorScheme.onSurface,
+                                        focusedContainerColor = colorScheme.surfaceVariant,
+                                        focusedContentColor = colorScheme.onSurface
+                                    )
+                                ) {
+                                    Text(
+                                        text = "Канал: ${author.name}",
+                                        fontSize = 15.sp,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                    )
+                                }
                             }
 
                             // Кнопка подписки

@@ -103,25 +103,25 @@ fun LibraryScreen(
                             }
                         }
                         Spacer(Modifier.height(6.dp))
-                        val isLordfilm = item.videoUrl.lowercase().let { it.contains("lordfilm") || it.contains("lordserials") }
+                        val videoUrlLower = item.videoUrl.lowercase()
+                        val isLordfilm = videoUrlLower.contains("lordfilm") || videoUrlLower.contains("lordserials")
+                        val isOk = videoUrlLower.contains("ok.ru") || videoUrlLower.contains("odnoklassniki.ru")
+                        val isChannelClickable = !isLordfilm && !isOk
                         val authorToNavigate = if (isLordfilm) {
                             Author(name = "Lordfilm", platform = "LORDFILM")
                         } else {
                             val platform = when {
-                                item.videoUrl.contains("ok.ru") -> "OK"
-                                item.videoUrl.contains("vk.com") || item.videoUrl.contains("vkvideo.ru") || item.videoUrl.contains("vk.ru") -> "VK"
+                                isOk -> "OK"
+                                videoUrlLower.contains("vk.com") || videoUrlLower.contains("vkvideo.ru") || videoUrlLower.contains("vk.ru") -> "VK"
                                 else -> "RUTUBE"
                             }
                             Author(id = item.authorId, name = item.authorName ?: platform, avatarUrl = item.authorAvatarUrl, platform = platform)
                         }
                         Row(verticalAlignment = Alignment.Top) {
                             if (isLordfilm) {
-                                LordfilmAvatarBadge(
-                                    size = 24.dp,
-                                    modifier = Modifier.clickable { onAuthorClick(authorToNavigate) }
-                                )
+                                LordfilmAvatarBadge(size = 24.dp)
                             } else {
-                                val fallbackAvatar = if (item.videoUrl.contains("ok.ru")) "https://ok.ru/favicon.ico"
+                                val fallbackAvatar = if (isOk) "https://ok.ru/favicon.ico"
                                     else "https://rutube.ru/static/img/default-avatar.png"
                                 AsyncImage(
                                     model = item.authorAvatarUrl ?: fallbackAvatar,
@@ -130,7 +130,7 @@ fun LibraryScreen(
                                         .size(24.dp)
                                         .clip(CircleShape)
                                         .background(Color.Gray)
-                                        .clickable { onAuthorClick(authorToNavigate) },
+                                        .then(if (isChannelClickable) Modifier.clickable { onAuthorClick(authorToNavigate) } else Modifier),
                                     contentScale = ContentScale.Crop,
                                     fallback = androidx.compose.ui.res.painterResource(id = android.R.drawable.ic_menu_info_details),
                                     error = androidx.compose.ui.res.painterResource(id = android.R.drawable.ic_menu_info_details)

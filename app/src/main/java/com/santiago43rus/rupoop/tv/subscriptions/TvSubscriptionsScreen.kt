@@ -75,17 +75,11 @@ fun TvSubscriptionsScreen(
                 contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp)
             ) {
                 items(userRegistry.subscriptions, key = { it.id ?: it.name.hashCode().toLong() }) { author ->
-                    Surface(
-                        onClick = { onAuthorSelected(author) },
-                        shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(12.dp)),
-                        colors = ClickableSurfaceDefaults.colors(
-                            containerColor = colorScheme.surfaceVariant,
-                            contentColor = colorScheme.onSurface,
-                            focusedContainerColor = colorScheme.primary,
-                            focusedContentColor = colorScheme.onPrimary
-                        ),
-                        modifier = Modifier.width(140.dp)
-                    ) {
+                    val isClickableChannel = !author.platform.equals("OK", ignoreCase = true) &&
+                        !author.platform.equals("LORDFILM", ignoreCase = true) &&
+                        author.url?.lowercase()?.let { !it.contains("ok.ru") && !it.contains("odnoklassniki.ru") } != false &&
+                        author.avatarUrl?.lowercase()?.let { !it.contains("ok.ru") && !it.contains("okcdn") } != false
+                    val cardContent: @Composable () -> Unit = {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -108,6 +102,30 @@ fun TvSubscriptionsScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                        }
+                    }
+                    if (isClickableChannel) {
+                        Surface(
+                            onClick = { onAuthorSelected(author) },
+                            shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(12.dp)),
+                            colors = ClickableSurfaceDefaults.colors(
+                                containerColor = colorScheme.surfaceVariant,
+                                contentColor = colorScheme.onSurface,
+                                focusedContainerColor = colorScheme.primary,
+                                focusedContentColor = colorScheme.onPrimary
+                            ),
+                            modifier = Modifier.width(140.dp)
+                        ) {
+                            cardContent()
+                        }
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .width(140.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(colorScheme.surfaceVariant)
+                        ) {
+                            cardContent()
                         }
                     }
                 }

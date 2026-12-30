@@ -45,6 +45,10 @@ class ContentFeedController(
     var isRefreshingAuthor by mutableStateOf(false)
     var authorPage by mutableIntStateOf(1)
     var hasMoreAuthorVideos by mutableStateOf(true)
+    private var vkChannelOffset: Int = 0
+    private var okChannelLastElement: String? = null
+    private var okChannelGroupId: String? = null
+    private var okChannelUrl: String? = null
 
     // ── Channel Playlists (Author) ──
     var authorPlaylists by mutableStateOf<List<ChannelPlaylist>>(emptyList())
@@ -198,14 +202,29 @@ class ContentFeedController(
                 try {
                     val allSubsVideos = mutableListOf<SearchResult>()
                     userRegistry.subscriptions.forEach { author ->
-                        val resp = if (author.id != null) {
-                            withContext(Dispatchers.IO) { RetrofitClient.api.getAuthorVideos(author.id.toString(), page = subsPage) }
-                        } else {
-                            withContext(Dispatchers.IO) { RetrofitClient.api.searchVideos(author.name, page = subsPage) }
+                        when (resolveAuthorPlatform(author)) {
+                            "LORDFILM" -> Unit
+                            "VK" -> {
+                                if (subsPage == 1) {
+                                    allSubsVideos.addAll(VkSearchEngine.getAuthorVideos(author, offset = 0).videos.take(20))
+                                }
+                            }
+                            "OK" -> {
+                                if (subsPage == 1) {
+                                    allSubsVideos.addAll(OkSearchEngine.getAuthorVideos(author, page = 1).videos.take(20))
+                                }
+                            }
+                            else -> {
+                                val resp = if (author.id != null) {
+                                    withContext(Dispatchers.IO) { RetrofitClient.api.getAuthorVideos(author.id.toString(), page = subsPage) }
+                                } else {
+                                    withContext(Dispatchers.IO) { RetrofitClient.api.searchVideos(author.name, page = subsPage) }
+                                }
+                                allSubsVideos.addAll(resp.results.filter {
+                                    it.author?.name?.equals(author.name, ignoreCase = true) == true
+                                })
+                            }
                         }
-                        allSubsVideos.addAll(resp.results.filter {
-                            it.author?.name?.equals(author.name, ignoreCase = true) == true
-                        })
                     }
 
                     if (allSubsVideos.isEmpty()) {
@@ -243,6 +262,10 @@ class ContentFeedController(
                     isRefreshingAuthor = true
                     authorPage = 1
                     hasMoreAuthorVideos = true
+                    vkChannelOffset = 0
+                    okChannelLastElement = null
+                    okChannelGroupId = null
+                    okChannelUrl = null
                     onAuthorSelected(author)
                     authorVideos = emptyList()
                     authorPlaylists = emptyList()
@@ -253,12 +276,7 @@ class ContentFeedController(
                     if (getPlayerState() == PlayerState.FULL) setPlayerState(PlayerState.MINI)
                 }
                 try {
-                    val platform = author.platform?.uppercase() ?: when {
-                        author.name.equals("Lordfilm", ignoreCase = true) || author.avatarUrl?.contains("lordfilm") == true -> "LORDFILM"
-                        author.avatarUrl?.contains("ok.ru") == true -> "OK"
-                        author.avatarUrl?.contains("vk.com") == true || author.avatarUrl?.contains("userapi") == true -> "VK"
-                        else -> "RUTUBE"
-                    }
+                    val platform = resolveAuthorPlatform(author)
 
                     val playlistsDeferred = if (!isLoadMore && platform == "RUTUBE" && author.id != null) {
                         isLoadingAuthorPlaylists = true
@@ -287,12 +305,27 @@ class ContentFeedController(
                             LordfilmSearchEngine.getNovinki()
                         }
                         "VK" -> {
-                            hasMoreAuthorVideos = false
-                            VkSearchEngine.getAuthorVideos(author.name)
+                            val vkPage = VkSearchEngine.getAuthorVideos(
+                                author = author,
+                                offset = if (isLoadMore) vkChannelOffset else 0
+                            )
+                            vkChannelOffset = if (isLoadMore) vkChannelOffset + vkPage.videos.size else vkPage.videos.size
+                            hasMoreAuthorVideos = vkPage.hasMore
+                            vkPage.videos
                         }
                         "OK" -> {
-                            hasMoreAuthorVideos = false
-                            OkSearchEngine.getAuthorVideos(author.name)
+                            val okPage = OkSearchEngine.getAuthorVideos(
+                                author = author,
+                                page = authorPage,
+                                lastElement = if (isLoadMore) okChannelLastElement else null,
+                                groupId = if (isLoadMore) okChannelGroupId else null,
+                                channelUrl = if (isLoadMore) okChannelUrl else author.url
+                            )
+                            okChannelLastElement = okPage.nextLastElement
+                            okChannelGroupId = okPage.groupId
+                            okChannelUrl = okPage.channelUrl
+                            hasMoreAuthorVideos = okPage.hasMore
+                            okPage.videos
                         }
                         else -> {
                             val resp = if (author.id != null) {
@@ -317,10 +350,14 @@ class ContentFeedController(
                     } else {
                         val filteredNewVideos = filterHiddenAndDisliked(rawResults)
                         val combined = if (isLoadMore) (authorVideos + filteredNewVideos) else filteredNewVideos
-                        authorVideos = combined.sortedWith(
-                            compareByDescending<SearchResult> { it.publicationTs ?: "" }
-                                .thenByDescending { it.createdTs ?: "" }
-                        ).distinctBy { it.videoUrl }
+                        authorVideos = if (platform == "OK") {
+                            combined.distinctBy { it.videoUrl }
+                        } else {
+                            combined.sortedWith(
+                                compareByDescending<SearchResult> { it.publicationTs ?: "" }
+                                    .thenByDescending { it.createdTs ?: "" }
+                            ).distinctBy { it.videoUrl }
+                        }
                     }
                 } catch (e: Exception) {
                     Log.e("Rupoop", "Author videos error", e)
@@ -332,6 +369,13 @@ class ContentFeedController(
                 }
             }
         }
+    }
+
+    private fun resolveAuthorPlatform(author: Author): String = author.platform?.uppercase() ?: when {
+        author.name.equals("Lordfilm", ignoreCase = true) || author.avatarUrl?.contains("lordfilm") == true -> "LORDFILM"
+        author.avatarUrl?.contains("ok.ru") == true || author.avatarUrl?.contains("okcdn") == true || author.url?.contains("ok.ru") == true -> "OK"
+        author.avatarUrl?.contains("vk.com") == true || author.avatarUrl?.contains("userapi") == true || author.url?.contains("vk.com") == true || author.url?.contains("vkvideo") == true -> "VK"
+        else -> "RUTUBE"
     }
 
     fun openChannelPlaylist(playlist: ChannelPlaylist) {

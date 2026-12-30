@@ -49,7 +49,8 @@ data class Author(
     val id: Long? = null,
     val name: String,
     @SerialName("avatar_url") val avatarUrl: String? = null,
-    val platform: String? = null
+    val platform: String? = null,
+    val url: String? = null
 )
 
 @Serializable

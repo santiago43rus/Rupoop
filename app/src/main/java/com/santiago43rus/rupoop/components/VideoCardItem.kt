@@ -138,9 +138,11 @@ fun VideoCardItem(
         // Platform metadata
         val videoUrlLower = video.videoUrl.lowercase()
         val isLordfilm = videoUrlLower.contains("lordfilm") || videoUrlLower.contains("lordserials")
+        val isOk = videoUrlLower.contains("ok.ru") || videoUrlLower.contains("odnoklassniki.ru")
+        val isChannelClickable = !isLordfilm && !isOk
         val platformName = when {
             videoUrlLower.contains("vk.com") || videoUrlLower.contains("vkvideo.ru") || videoUrlLower.contains("vk.ru") -> "VK Видео"
-            videoUrlLower.contains("ok.ru") || videoUrlLower.contains("odnoklassniki.ru") -> "Одноклассники"
+            isOk -> "Одноклассники"
             isLordfilm -> "Lordfilm"
             else -> "Rutube"
         }
@@ -171,10 +173,7 @@ fun VideoCardItem(
                 )
             }
             if (isLordfilm) {
-                LordfilmAvatarBadge(
-                    size = 36.dp,
-                    modifier = Modifier.clickable { onAuthorClick(authorToNavigate) }
-                )
+                LordfilmAvatarBadge(size = 36.dp)
             } else {
                 val fallbackAvatar = if (platformName == "Одноклассники") "https://ok.ru/favicon.ico"
                     else "https://rutube.ru/static/img/default-avatar.png"
@@ -185,7 +184,7 @@ fun VideoCardItem(
                         .size(36.dp)
                         .clip(CircleShape)
                         .background(Color.Gray)
-                        .clickable { onAuthorClick(authorToNavigate) },
+                        .then(if (isChannelClickable) Modifier.clickable { onAuthorClick(authorToNavigate) } else Modifier),
                     contentScale = ContentScale.Crop,
                     fallback = androidx.compose.ui.res.painterResource(id = android.R.drawable.ic_menu_info_details),
                     error = androidx.compose.ui.res.painterResource(id = android.R.drawable.ic_menu_info_details)
@@ -212,8 +211,7 @@ fun VideoCardItem(
                     Text(
                         platformName,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.clickable { onAuthorClick(authorToNavigate) }
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 } else {
                     val viewsText = if (video.hits != null && video.hits > 0) formatViewCount(video.hits) else ""
@@ -226,7 +224,7 @@ fun VideoCardItem(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         modifier = Modifier
-                            .clickable { onAuthorClick(authorToNavigate) }
+                            .then(if (isChannelClickable) Modifier.clickable { onAuthorClick(authorToNavigate) } else Modifier)
                             .basicMarquee(iterations = 1)
                     )
                     if (timeAgoText.isNotEmpty()) {
