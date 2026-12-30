@@ -8,6 +8,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -17,6 +18,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
 import okhttp3.FormBody
 import okhttp3.Request
+import java.net.URLEncoder
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -32,6 +34,7 @@ object VkSearchEngine {
 
     private const val TAG = "VkSearchEngine"
     private const val AL_VIDEO_URL = "https://vk.com/al_video.php"
+    private const val VK_LIVE_FLAG = 0x80000 // 524288 — признак трансляции/стрима в ответе al_video.php
 
     private val UTC_ISO_FORMATTER: DateTimeFormatter =
         DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss").withZone(ZoneOffset.UTC)
@@ -46,6 +49,18 @@ object VkSearchEngine {
         Pattern.compile("""/(?:club|public|event)(\d+)(?:$|[/?#])""", Pattern.CASE_INSENSITIVE)
     private val URL_USER_ID_PATTERN: Pattern =
         Pattern.compile("""/id(\d+)(?:$|[/?#])""", Pattern.CASE_INSENSITIVE)
+    private val LIVE_BLOG_BLOCK_PATTERN: Pattern =
+        Pattern.compile("""\{[^{}]*"blogUrl":"([^"]+)"[^{}]*"isOnline":true[^{}]*\}""")
+    private val LIVE_STREAM_PREVIEW_PATTERN: Pattern =
+        Pattern.compile(""""previewUrl":"([^"]+)"""")
+    private val LIVE_STREAM_TITLE_PATTERN: Pattern =
+        Pattern.compile(""""title":"([^"]+)"""")
+    private val LIVE_STREAM_VIEWERS_PATTERN: Pattern =
+        Pattern.compile(""""viewers":(\d+)""")
+    private val LIVE_NICK_PATTERN: Pattern =
+        Pattern.compile(""""displayName":"([^"]+)"""")
+    private val LIVE_AVATAR_PATTERN: Pattern =
+        Pattern.compile(""""avatarUrl":"([^"]+)"""")
 
     suspend fun search(query: String): List<SearchResult> = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
@@ -60,6 +75,153 @@ object VkSearchEngine {
             Log.w(TAG, "VK searchViaAlVideo error", e)
             emptyList()
         }
+    }
+
+    /**
+     * Поиск активных прямых эфиров VK (live.vkvideo.ru + fallback из al_video.php).
+     */
+    suspend fun searchLiveStreams(query: String): List<SearchResult> = withContext(Dispatchers.IO) {
+        val trimmed = query.trim()
+        val liveFromPlatform = try {
+            val encoded = URLEncoder.encode(trimmed, "UTF-8")
+            val url = if (trimmed.isEmpty()) "https://live.vkvideo.ru/" else "https://live.vkvideo.ru/search?q=$encoded"
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", SearchHttpClient.DESKTOP_USER_AGENT)
+                .header("Accept", "text/html,application/xhtml+xml")
+                .build()
+            val resp = SearchHttpClient.vkClient.fetchTextCancellable(req)
+            if (resp.isSuccessful && resp.body.isNotEmpty()) {
+                parseVkVideoLiveHtml(resp.body, trimmed)
+            } else emptyList()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "VK live.vkvideo.ru search error", e)
+            emptyList()
+        }
+
+        val streamQuery = if (trimmed.isEmpty()) "прямой эфир" else "$trimmed прямой эфир"
+        val fromAlVideo = try {
+            searchViaAlVideo(streamQuery).filter { it.isActiveLiveStream || it.isStreamRecord }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyList()
+        }
+
+        (liveFromPlatform + fromAlVideo).distinctBy { it.videoUrl }
+    }
+
+    /**
+     * Извлекает уникальные каналы VK из результатов поиска видео, приоритизируя совпадение с запросом.
+     */
+    fun extractChannelsFromResults(results: List<SearchResult>, query: String): List<Author> {
+        val q = query.trim().lowercase()
+        val seen = LinkedHashMap<String, Author>()
+        for (item in results) {
+            val author = item.author ?: continue
+            if (author.name.isBlank() || author.name.equals("VK Видео", ignoreCase = true)) continue
+            val key = author.id?.toString() ?: author.name.lowercase()
+            if (!seen.containsKey(key)) {
+                seen[key] = author.copy(platform = "VK")
+            }
+        }
+        if (q.isEmpty()) return seen.values.toList()
+        return seen.values.sortedByDescending { a ->
+            val n = a.name.lowercase()
+            when {
+                n == q -> 3
+                n.contains(q) -> 2
+                q.contains(n) -> 1
+                else -> 0
+            }
+        }.take(10)
+    }
+
+    internal fun parseVkVideoLiveHtml(html: String, query: String): List<SearchResult> {
+        val qLower = query.trim().lowercase()
+        val result = ArrayList<SearchResult>()
+        val seenSlugs = HashSet<String>()
+
+        // Поиск всех вхождений "isOnline":true и извлечение соседнего JSON-фрагмента
+        var searchFrom = 0
+        while (searchFrom < html.length && result.size < 20) {
+            val idx = html.indexOf("\"isOnline\":true", searchFrom)
+            if (idx == -1) break
+            searchFrom = idx + 15
+
+            val start = (idx - 1200).coerceAtLeast(0)
+            val end = (idx + 1200).coerceAtMost(html.length)
+            val window = html.substring(start, end)
+
+            val slugMatch = Pattern.compile(""""blogUrl":"([^"]+)"""").matcher(window)
+            val slugs = mutableListOf<String>()
+            while (slugMatch.find()) {
+                val s = slugMatch.group(1)?.trim() ?: continue
+                if (s.isNotBlank() && !s.contains(" ") && s.length <= 64) {
+                    slugs.add(s)
+                }
+            }
+            val blogUrl = slugs.lastOrNull() ?: continue
+            if (!seenSlugs.add(blogUrl.lowercase())) continue
+
+            val rawTitle = extractLastMatch(LIVE_STREAM_TITLE_PATTERN, window)
+                ?: continue
+            val title = HtmlTextUtils.unescapeHtml(unescapeSlashes(rawTitle)).trim()
+            if (title.isBlank() || title.contains("поможем стримеру найти название", ignoreCase = true)) continue
+
+            val preview = extractLastMatch(LIVE_STREAM_PREVIEW_PATTERN, window)
+                ?.let { unescapeSlashes(it) }
+                ?.takeIf { it.startsWith("http") }
+
+            val viewers = extractLastMatch(LIVE_STREAM_VIEWERS_PATTERN, window)?.toIntOrNull()
+            val nick = extractLastMatch(LIVE_NICK_PATTERN, window)
+                ?.let { HtmlTextUtils.unescapeHtml(unescapeSlashes(it)) }
+                ?.takeIf { it.isNotBlank() }
+                ?: blogUrl
+            val avatar = extractLastMatch(LIVE_AVATAR_PATTERN, window)
+                ?.let { unescapeSlashes(it) }
+                ?.takeIf { it.startsWith("http") }
+
+            if (qLower.isNotEmpty() &&
+                !title.lowercase().contains(qLower) &&
+                !nick.lowercase().contains(qLower) &&
+                !blogUrl.lowercase().contains(qLower)
+            ) {
+                continue
+            }
+
+            result.add(
+                SearchResult(
+                    videoUrl = "https://live.vkvideo.ru/$blogUrl",
+                    title = title,
+                    thumbnailUrl = preview,
+                    author = Author(
+                        name = nick,
+                        avatarUrl = avatar,
+                        platform = "VK",
+                        url = "https://live.vkvideo.ru/$blogUrl"
+                    ),
+                    duration = 0,
+                    hits = viewers,
+                    isLivestream = true,
+                    isOnAir = true,
+                    streamType = "broadcast",
+                    isLiveOverride = true
+                )
+            )
+        }
+        return result
+    }
+
+    private fun extractLastMatch(pattern: Pattern, text: String): String? {
+        val m = pattern.matcher(text)
+        var last: String? = null
+        while (m.find()) {
+            last = m.group(1)
+        }
+        return last
     }
 
     suspend fun getAuthorVideos(authorName: String): List<SearchResult> =
@@ -253,27 +415,40 @@ object VkSearchEngine {
         }
     }
 
+    private fun itemField(itemElem: JsonElement, index: Int): JsonElement? {
+        return when (itemElem) {
+            is JsonArray -> itemElem.getOrNull(index)
+            is JsonObject -> itemElem[index.toString()]
+            else -> null
+        }
+    }
+
     private fun parseVideoItemsArray(
         itemsArray: JsonArray,
         defaultAuthor: Author?
     ): List<SearchResult> {
         val list = ArrayList<SearchResult>(itemsArray.size)
         for (itemElem in itemsArray) {
-            val item = itemElem as? JsonArray ?: continue
-            if (item.size < 4) continue
+            val isArrayOrObj = itemElem is JsonArray || itemElem is JsonObject
+            if (!isArrayOrObj) continue
 
-            val ownerId = (item[0] as? JsonPrimitive)?.longOrNull ?: continue
-            val videoId = (item[1] as? JsonPrimitive)?.longOrNull ?: continue
-            val rawTitle = (item[3] as? JsonPrimitive)?.contentOrNull ?: continue
+            val ownerId = (itemField(itemElem, 0) as? JsonPrimitive)?.longOrNull ?: continue
+            val videoId = (itemField(itemElem, 1) as? JsonPrimitive)?.longOrNull ?: continue
+            val rawTitle = (itemField(itemElem, 3) as? JsonPrimitive)?.contentOrNull ?: continue
             val title = HtmlTextUtils.unescapeHtml(rawTitle)
             if (title.isBlank()) continue
 
-            val rawThumb = (item[2] as? JsonPrimitive)?.contentOrNull ?: ""
-            val durationText = (item.getOrNull(5) as? JsonPrimitive)?.contentOrNull
-            val rawOwner = (item.getOrNull(8) as? JsonPrimitive)?.contentOrNull ?: ""
-            val timestampSec = (item.getOrNull(9) as? JsonPrimitive)?.longOrNull
-            val viewsCount = (item.getOrNull(10) as? JsonPrimitive)?.intOrNull
-            val rawDurationSec = (item.getOrNull(19) as? JsonPrimitive)?.intOrNull
+            val rawThumb = (itemField(itemElem, 2) as? JsonPrimitive)?.contentOrNull ?: ""
+            val flags = (itemField(itemElem, 4) as? JsonPrimitive)?.intOrNull ?: 0
+            val durationText = (itemField(itemElem, 5) as? JsonPrimitive)?.contentOrNull
+            val rawOwner = (itemField(itemElem, 8) as? JsonPrimitive)?.contentOrNull ?: ""
+            val timestampSec = (itemField(itemElem, 9) as? JsonPrimitive)?.longOrNull
+            val viewsCount = (itemField(itemElem, 10) as? JsonPrimitive)?.intOrNull
+            val rawDurationSec = (itemField(itemElem, 19) as? JsonPrimitive)?.intOrNull
+            val rawItemUrl = (itemField(itemElem, 20) as? JsonPrimitive)?.contentOrNull
+                ?.let { unescapeSlashes(it) }
+            val rawLiveUrl = (itemField(itemElem, 46) as? JsonPrimitive)?.contentOrNull
+                ?.let { unescapeSlashes(it) }
 
             val thumb = unescapeSlashes(rawThumb).takeIf { it.startsWith("http") }
 
@@ -291,8 +466,11 @@ object VkSearchEngine {
 
             // Prefer userapi/ava=1 URL, falling back to index 35, then defaultAuthor.avatarUrl
             var rawAvatar: String? = null
-            for (i in 0 until item.size) {
-                val elem = item[i]
+            val iterElems: Collection<JsonElement> = when (itemElem) {
+                is JsonArray -> itemElem
+                is JsonObject -> itemElem.values
+            }
+            for (elem in iterElems) {
                 if (elem is JsonPrimitive && elem.isString) {
                     val c = elem.content
                     if (c.startsWith("http") && (c.contains("ava=1") || (c.contains("userapi.com") && c.contains("crop=")))) {
@@ -302,21 +480,35 @@ object VkSearchEngine {
                 }
             }
             if (rawAvatar == null) {
-                rawAvatar = (item.getOrNull(35) as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+                rawAvatar = (itemField(itemElem, 35) as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
             }
             val avatarUrl = rawAvatar?.let { unescapeSlashes(it) }?.takeIf { it.startsWith("http") }
                 ?: defaultAuthor?.avatarUrl
 
-            val rawOwnerUrl = (item.getOrNull(39) as? JsonPrimitive)?.contentOrNull
+            val rawOwnerUrl = (itemField(itemElem, 39) as? JsonPrimitive)?.contentOrNull
             val ownerUrl = rawOwnerUrl?.let { unescapeSlashes(it) }?.takeIf { it.startsWith("http") }
                 ?: defaultAuthor?.url
 
             val durationSec = rawDurationSec ?: HtmlTextUtils.parseDurationSeconds(durationText)
             val createdTs = timestampSec?.let { formatUtcIsoSec(it) }
 
+            val hasLiveFlag = (flags and VK_LIVE_FLAG) != 0
+            val hasLiveUrl = (!rawItemUrl.isNullOrBlank() && rawItemUrl.contains("/live", ignoreCase = true)) ||
+                (!rawLiveUrl.isNullOrBlank() && rawLiveUrl.contains("/live", ignoreCase = true))
+            val durLower = durationText?.lowercase().orEmpty()
+            val durLooksLive = durLower.contains("live") || durLower.contains("эфир") || durLower.contains("сейчас")
+            val isLiveNow = (hasLiveFlag || hasLiveUrl || durLooksLive) && ((durationSec ?: 0) == 0 || durLooksLive)
+            val isRecordedStream = !isLiveNow && (hasLiveFlag || hasLiveUrl) && (durationSec ?: 0) > 0
+
+            val resolvedVideoUrl = when {
+                hasLiveUrl && !rawLiveUrl.isNullOrBlank() && rawLiveUrl.startsWith("http") -> rawLiveUrl
+                hasLiveUrl && !rawItemUrl.isNullOrBlank() && rawItemUrl.startsWith("http") -> rawItemUrl
+                else -> "https://vk.com/video${ownerId}_$videoId"
+            }
+
             list.add(
                 SearchResult(
-                    videoUrl = "https://vk.com/video${ownerId}_$videoId",
+                    videoUrl = resolvedVideoUrl,
                     title = title,
                     thumbnailUrl = thumb,
                     author = Author(
@@ -329,7 +521,16 @@ object VkSearchEngine {
                     duration = durationSec,
                     hits = viewsCount,
                     createdTs = createdTs,
-                    publicationTs = createdTs
+                    publicationTs = createdTs,
+                    isLivestream = isLiveNow || isRecordedStream,
+                    isOnAir = isLiveNow,
+                    streamType = when {
+                        isLiveNow -> "broadcast"
+                        isRecordedStream -> "record"
+                        else -> null
+                    },
+                    isLiveOverride = if (isLiveNow) true else null,
+                    isStreamRecordOverride = if (isRecordedStream) true else null
                 )
             )
         }

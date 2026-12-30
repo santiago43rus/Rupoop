@@ -276,4 +276,90 @@ class SearchEngineTest {
         assertEquals(172, cards[1].duration)
         assertEquals(58945, cards[1].hits)
     }
+
+    @Test
+    fun testVkObjectItemAndLiveVsRecordDetection() {
+        val mockBody = """
+            {"payload":[0,[2,"hash",{
+                "list":[
+                    {"0":-43618728,"1":456366493,"2":"https:\/\/sun9-1.userapi.com\/t1.jpg","3":"Запись эфира новостей","4":540672,"5":"1:00:05","8":"<a href='https:\/\/vkvideo.ru\/@tv360'>TV360<\/a>","9":1798560904,"10":2335,"19":3605,"20":"https:\/\/vkvideo.ru\/live-43618728_456366493","35":"https:\/\/sun9-2.userapi.com\/ava.jpg","39":"https:\/\/vkvideo.ru\/@tv360","46":"https:\/\/vkvideo.ru\/live-43618728_456366493"},
+                    [-111222,333444,"https:\/\/sun9-1.userapi.com\/t2.jpg","Активный стрим",540672,"","" ,"","<a href='https:\/\/vkvideo.ru\/@streamer'>Streamer<\/a>",1798561000,500,"",0,"",{},"","","","",0,"https:\/\/vkvideo.ru\/live-111222_333444","","","","","","","","","","","","","","","https:\/\/sun9-3.userapi.com\/ava2.jpg","","","","https:\/\/vkvideo.ru\/@streamer","","","","","","","https:\/\/vkvideo.ru\/live-111222_333444"]
+                ]
+            }]]}
+        """.trimIndent()
+
+        val results = VkSearchEngine.parseAlVideoResponse(mockBody)
+        assertEquals(2, results.size)
+
+        val record = results[0]
+        assertFalse(record.isActiveLiveStream)
+        assertTrue(record.isStreamRecord)
+        assertEquals(3605, record.duration)
+        assertEquals("https://vkvideo.ru/live-43618728_456366493", record.videoUrl)
+
+        val live = results[1]
+        assertTrue(live.isActiveLiveStream)
+        assertFalse(live.isStreamRecord)
+        assertEquals(0, live.duration)
+
+        val channels = VkSearchEngine.extractChannelsFromResults(results, "streamer")
+        assertTrue(channels.isNotEmpty())
+        assertEquals("Streamer", channels.first().name)
+    }
+
+    @Test
+    fun testRegularVideoWithLiveInTitleNotMarkedLive() {
+        val regular = com.santiago43rus.rupoop.data.SearchResult(
+            videoUrl = "https://rutube.ru/video/abc123/",
+            title = "Live concert 2026",
+            duration = null,
+            isLivestream = false,
+            isOnAir = false
+        )
+        assertFalse(regular.isActiveLiveStream)
+        assertFalse(regular.isStreamRecord)
+
+        val rutubeBroadcast = com.santiago43rus.rupoop.data.SearchResult(
+            videoUrl = "https://rutube.ru/video/live123/",
+            title = "Прямой эфир НТВ",
+            duration = 0,
+            isLivestream = true,
+            isOnAir = true,
+            streamType = "broadcast"
+        )
+        assertTrue(rutubeBroadcast.isActiveLiveStream)
+        assertFalse(rutubeBroadcast.isStreamRecord)
+
+        val rutubeRecord = com.santiago43rus.rupoop.data.SearchResult(
+            videoUrl = "https://rutube.ru/video/rec123/",
+            title = "Запись стрима",
+            duration = 7200,
+            isLivestream = true,
+            isOnAir = false,
+            streamType = "record"
+        )
+        assertFalse(rutubeRecord.isActiveLiveStream)
+        assertTrue(rutubeRecord.isStreamRecord)
+    }
+
+    @Test
+    fun testVkLiveVideoApiAndHtmlParsing() {
+        assertEquals("malcevivan", com.santiago43rus.rupoop.parser.VkVideoParser.extractVkLiveBlogSlug("https://live.vkvideo.ru/malcevivan"))
+        assertNull(com.santiago43rus.rupoop.parser.VkVideoParser.extractVkLiveBlogSlug("https://live.vkvideo.ru/search?q=gta"))
+
+        val apiJson = """
+            {"isOnline":true,"title":"Тестовый стрим","previewUrl":"https://images.live.vkvideo.ru/p.jpg","count":{"viewers":4184},"owner":{"displayName":"Maltsev","avatarUrl":"https://images.live.vkvideo.ru/a.jpg"},"data":[{"playerUrls":[{"type":"live_hls","url":"https://vsd216.okcdn.ru/hls/123.m3u8"},{"type":"live_dash","url":"https://vsd216.okcdn.ru/dash/123/stream.manifest"}]}]}
+        """.trimIndent()
+        val parsed = com.santiago43rus.rupoop.parser.VkVideoParser.parseVkLiveApiResponse(
+            apiJson,
+            "malcevivan",
+            "https://live.vkvideo.ru/malcevivan"
+        )
+        assertNotNull(parsed)
+        assertEquals("https://vsd216.okcdn.ru/hls/123.m3u8", parsed?.streamUrl)
+        assertEquals("Тестовый стрим", parsed?.title)
+        assertEquals("Maltsev", parsed?.authorName)
+        assertEquals(4184, parsed?.viewsCount)
+        assertEquals("VK", parsed?.sourceName)
+    }
 }

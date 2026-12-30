@@ -17,7 +17,7 @@ object VkVideoParser {
     private const val TAG = "VkVideoParser"
     private const val USER_AGENT = SearchHttpClient.DESKTOP_USER_AGENT
 
-    private val OID_ID_PATTERN = Pattern.compile("""video(-?\d+)_(\d+)""")
+    private val OID_ID_PATTERN = Pattern.compile("""(?:video|live)(-?\d+)_(\d+)""")
     private val CLIP_PATTERN = Pattern.compile("""clip(-?\d+)_(\d+)""")
     private val patternCache = ConcurrentHashMap<String, Pattern>()
 
@@ -31,10 +31,32 @@ object VkVideoParser {
         return lower.contains("vk.com") ||
                 lower.contains("vk.ru") ||
                 lower.contains("vkvideo.ru") ||
+                lower.contains("live.vkvideo.ru") ||
+                lower.contains("vkplay.live") ||
                 lower.contains("vksport.vk.com") ||
                 lower.contains("vkclips.ru") ||
                 lower.contains("multiqr.ru") ||
                 lower.contains("vk.cc")
+    }
+
+    fun isVkLivePlatformUrl(url: String): Boolean {
+        val lower = url.lowercase()
+        return lower.contains("live.vkvideo.ru/") || lower.contains("vkplay.live/")
+    }
+
+    internal fun extractVkLiveBlogSlug(url: String): String? {
+        val match = cachedPattern(
+            """(?:live\.vkvideo\.ru|vkplay\.live)/([^/?#]+)""",
+            Pattern.CASE_INSENSITIVE
+        ).matcher(url)
+        if (!match.find()) return null
+        val slug = match.group(1)?.trim() ?: return null
+        if (slug.equals("app", ignoreCase = true) ||
+            slug.equals("search", ignoreCase = true) ||
+            slug.equals("catalog", ignoreCase = true) ||
+            slug.equals("category", ignoreCase = true)
+        ) return null
+        return slug
     }
 
     internal fun isAgeRestrictedPayload(body: String): Boolean {
@@ -70,6 +92,15 @@ object VkVideoParser {
     suspend fun parse(url: String, ageConfirmed: Boolean = false): ParsedVideo? = withContext(Dispatchers.IO) {
         try {
             val normalizedUrl = resolveShortUrlIfNeeded(normalizeVkUrl(url))
+            // Support live.vkvideo.ru / vkplay.live direct stream URLs
+            if (isVkLivePlatformUrl(normalizedUrl)) {
+                val slug = extractVkLiveBlogSlug(normalizedUrl)
+                if (!slug.isNullOrBlank()) {
+                    val liveParsed = fetchFromVkLiveApi(slug, normalizedUrl)
+                    if (liveParsed != null) return@withContext liveParsed
+                }
+            }
+
             val (oid, id, hash) = extractVkVideoParams(normalizedUrl)
             var sawAgeGate = false
 
@@ -115,6 +146,77 @@ object VkVideoParser {
             Log.e(TAG, "Error parsing VK video: $url", e)
             null
         }
+    }
+
+    private suspend fun fetchFromVkLiveApi(
+        slug: String,
+        originalUrl: String
+    ): ParsedVideo? {
+        return try {
+            val req = Request.Builder()
+                .url("https://api.live.vkvideo.ru/v1/blog/$slug/public_video_stream")
+                .header("User-Agent", USER_AGENT)
+                .header("Accept", "application/json")
+                .header("Referer", "https://live.vkvideo.ru/")
+                .build()
+            val resp = SearchHttpClient.vkClient.fetchTextCancellable(req)
+            if (!resp.isSuccessful || resp.body.isEmpty()) return null
+            parseVkLiveApiResponse(resp.body, slug, originalUrl)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "VK Live API failed for $slug", e)
+            null
+        }
+    }
+
+    internal fun parseVkLiveApiResponse(
+        body: String,
+        slug: String,
+        originalUrl: String
+    ): ParsedVideo? {
+        val streamUrl = extractVkLiveStreamUrl(body) ?: return null
+        val rawTitle = extractRegex(body, """"title"\s*:\s*"([^"]+)"""") ?: slug
+        val title = unescapeJson(rawTitle)
+        val preview = extractRegex(body, """"previewUrl"\s*:\s*"([^"]+)"""")
+            ?.let { unescapeJson(it) }?.takeIf { it.startsWith("http") }
+        val author = extractRegex(body, """"displayName"\s*:\s*"([^"]+)"""")
+            ?.let { unescapeJson(it) }
+            ?: slug
+        val avatar = extractRegex(body, """"avatarUrl"\s*:\s*"([^"]+)"""")
+            ?.let { unescapeJson(it) }?.takeIf { it.startsWith("http") }
+        val viewers = extractRegex(body, """"viewers"\s*:\s*(\d+)""")?.toIntOrNull()
+
+        return ParsedVideo(
+            videoUrl = originalUrl,
+            streamUrl = streamUrl,
+            title = title,
+            thumbnailUrl = preview,
+            authorName = author,
+            authorAvatarUrl = avatar,
+            durationSeconds = 0L,
+            viewsCount = viewers,
+            headers = mapOf(
+                "User-Agent" to USER_AGENT,
+                "Referer" to "https://live.vkvideo.ru/"
+            ),
+            sourceName = "VK"
+        )
+    }
+
+    internal fun extractVkLiveStreamUrl(jsonBody: String): String? {
+        // Приоритет HLS-потоков из playerUrls (ExoPlayer лучше всего воспроизводит live_hls / live_playback_hls)
+        val preferredTypes = listOf("live_hls", "live_playback_hls", "ondemand_hls", "hls", "live_dash", "live_playback_dash")
+        for (type in preferredTypes) {
+            val p1 = extractRegex(jsonBody, """"type"\s*:\s*"$type"\s*,\s*"url"\s*:\s*"([^"]+)"""")
+            val p2 = extractRegex(jsonBody, """"url"\s*:\s*"([^"]+)"\s*,\s*"type"\s*:\s*"$type"""")
+            val match = p1 ?: p2
+            if (!match.isNullOrBlank()) {
+                val cleaned = unescapeJson(match)
+                if (cleaned.startsWith("http")) return cleaned
+            }
+        }
+        return extractStreamUrl(jsonBody)
     }
 
     private suspend fun fetchFromAlVideo(
@@ -308,10 +410,11 @@ object VkVideoParser {
     }
 
     private fun extractStreamUrl(htmlOrJson: String): String? {
-        // Priority 1: HLS in params or json
+        // Priority 1: HLS in params or json (including live_hls / hls_live / hls_ondemand)
         val hlsRegexes = listOf(
-            """(?:["']hls["']|hls)\s*:\s*["']([^"']+)["']""",
             """(?:["']hls_live["']|hls_live)\s*:\s*["']([^"']+)["']""",
+            """(?:["']hls["']|hls)\s*:\s*["']([^"']+)["']""",
+            """(?:["']hls_ondemand["']|hls_ondemand)\s*:\s*["']([^"']+)["']""",
             """["']manifest["']\s*:\s*["']([^"']+)["']"""
         )
         for (rgx in hlsRegexes) {

@@ -238,6 +238,20 @@ fun AppViewModel.movePlaylistVideo(playlistId: String, fromIndex: Int, toIndex: 
 
 @UnstableApi
 fun AppViewModel.saveChannelPlaylist(playlist: ChannelPlaylist) {
+    val sourceUrl = "https://rutube.ru/plst/${playlist.id}/"
+    val existing = userRegistry.playlists.firstOrNull {
+        it.sourceUrl == sourceUrl || it.name.equals(playlist.title, ignoreCase = true)
+    }
+    if (existing != null) {
+        registryManager.deletePlaylist(existing.id)
+        userRegistry = registryManager.registry
+        if (selectedPlaylist?.id == existing.id) {
+            selectedPlaylist = null
+        }
+        pushToGitHub()
+        showSnackbar("Плейлист «${existing.name}» удалён")
+        return
+    }
     if (savingChannelPlaylistId == playlist.id) return
     savingChannelPlaylistId = playlist.id
     viewModelScope.launch {
@@ -251,7 +265,6 @@ fun AppViewModel.saveChannelPlaylist(playlist: ChannelPlaylist) {
                 showSnackbar("Не удалось загрузить видео из плейлиста")
                 return@launch
             }
-            val sourceUrl = "https://rutube.ru/plst/${playlist.id}/"
             val saved = registryManager.saveChannelPlaylist(playlist.title, videos, sourceUrl)
             userRegistry = registryManager.registry
             pushToGitHub()

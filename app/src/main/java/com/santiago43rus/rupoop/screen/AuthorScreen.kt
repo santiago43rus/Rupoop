@@ -78,6 +78,18 @@ fun AuthorScreen(
 
     var showUnsubDialog by remember { mutableStateOf(false) }
     var selectedTab by remember(author?.id, author?.name) { mutableIntStateOf(0) } // 0 = Видео, 1 = Плейлисты
+    val sortOptions = remember {
+        listOf(
+            "-publication_ts" to "Сначала новые",
+            "publication_ts" to "Сначала старые",
+            "-hits" to "По просмотрам",
+            "-duration" to "По длительности"
+        )
+    }
+
+    LaunchedEffect(currentSort, author?.id, author?.name) {
+        listState.scrollToItem(0)
+    }
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         PullToRefreshBox(
@@ -290,16 +302,21 @@ fun AuthorScreen(
                             }
                         }
                     } else {
-                        if (authorPlaylists.isEmpty()) {
-                            item(span = { GridItemSpan(maxLineSpan) }) {
-                                Row(
-                                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            androidx.compose.foundation.lazy.LazyRow(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                items(sortOptions.size) { idx ->
+                                    val (value, label) = sortOptions[idx]
                                     FilterChip(
-                                        selected = true,
-                                        onClick = { },
-                                        label = { Text("От новых") }
+                                        selected = currentSort == value,
+                                        onClick = {
+                                            if (currentSort != value) onSortChange(value)
+                                        },
+                                        label = { Text(label, fontSize = 12.sp) }
                                     )
                                 }
                             }
@@ -422,7 +439,7 @@ private fun ChannelPlaylistCard(
                 } else {
                     Icon(
                         imageVector = if (isSaved) Icons.Default.Check else Icons.AutoMirrored.Filled.PlaylistAdd,
-                        contentDescription = if (isSaved) "Сохранено" else "Сохранить в ваши плейлисты",
+                        contentDescription = if (isSaved) "Удалить из сохранённых" else "Сохранить в ваши плейлисты",
                         modifier = Modifier.size(20.dp)
                     )
                 }

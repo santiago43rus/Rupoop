@@ -84,8 +84,9 @@ fun VideoCardItem(
                 contentScale = ContentScale.Crop
             )
 
-            // Duration or Live badge
-            val isLiveStream = video.duration == 0 || video.duration == null && (video.tags?.any { it.contains("live", ignoreCase = true) || it.contains("эфир", ignoreCase = true) } == true || video.title.contains("прямой эфир", ignoreCase = true) || video.title.contains("live", ignoreCase = true))
+            // Duration, Live broadcast, or Stream record badge
+            val isLiveStream = video.isActiveLiveStream
+            val isStreamRecord = video.isStreamRecord
 
             if (isLiveStream) {
                 Surface(
@@ -99,11 +100,44 @@ fun VideoCardItem(
                         text = "В ЭФИРЕ",
                         color = Color.White,
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                     )
                 }
+            } else if (isStreamRecord) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(bottom = 8.dp, end = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        color = Color(0xFFD84315),
+                        shape = RoundedCornerShape(4.dp)
+                    ) {
+                        Text(
+                            text = "ЗАПИСЬ",
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                        )
+                    }
+                    video.duration?.takeIf { it > 0 }?.let { durSeconds ->
+                        Surface(
+                            color = Color.Black.copy(alpha = 0.8f),
+                            shape = RoundedCornerShape(4.dp)
+                        ) {
+                            Text(
+                                text = formatDuration(durSeconds.toLong()),
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
             } else {
-                video.duration?.let { durSeconds ->
+                video.duration?.takeIf { it > 0 }?.let { durSeconds ->
                     Surface(
                         color = Color.Black.copy(alpha = 0.8f),
                         shape = RoundedCornerShape(4.dp),

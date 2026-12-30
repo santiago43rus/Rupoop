@@ -36,6 +36,7 @@ import com.google.zxing.DecodeHintType
 import com.google.zxing.MultiFormatReader
 import com.google.zxing.PlanarYUVLuminanceSource
 import com.google.zxing.common.HybridBinarizer
+import com.santiago43rus.rupoop.util.findActivity
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -43,17 +44,60 @@ import java.util.concurrent.atomic.AtomicBoolean
 @Composable
 fun LanQrScanner(onResult: (String) -> Unit, onClose: () -> Unit) {
     val context = LocalContext.current
-    val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     var granted by remember {
         mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
     }
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
-    LaunchedEffect(Unit) { if (!granted) launcher.launch(Manifest.permission.CAMERA) }
+    var permanentlyDenied by remember {
+        mutableStateOf(
+            context.findActivity()?.let {
+                com.santiago43rus.rupoop.util.PermissionUtils.isPermanentlyDenied(it, Manifest.permission.CAMERA)
+            } ?: false
+        )
+    }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        granted = ok
+        permanentlyDenied = !ok && (context.findActivity()?.let {
+            com.santiago43rus.rupoop.util.PermissionUtils.isPermanentlyDenied(it, Manifest.permission.CAMERA)
+        } ?: false)
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                val nowGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+                granted = nowGranted
+                if (nowGranted) permanentlyDenied = false
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(Unit) {
+        if (!granted && !permanentlyDenied) {
+            com.santiago43rus.rupoop.util.PermissionUtils.markAsked(context, Manifest.permission.CAMERA)
+            launcher.launch(Manifest.permission.CAMERA)
+        }
+    }
 
     if (!granted) {
         Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center) {
-            Text("Для сканирования QR нужен доступ к камере")
-            Button(onClick = { launcher.launch(Manifest.permission.CAMERA) }, modifier = Modifier.padding(top = 12.dp)) { Text("Разрешить камеру") }
+            Text(
+                if (permanentlyDenied) "Доступ к камере запрещён. Включите его в настройках приложения."
+                else "Для сканирования QR нужен доступ к камере"
+            )
+            Button(
+                onClick = {
+                    if (permanentlyDenied) {
+                        com.santiago43rus.rupoop.util.PermissionUtils.openAppSettings(context)
+                    } else {
+                        com.santiago43rus.rupoop.util.PermissionUtils.markAsked(context, Manifest.permission.CAMERA)
+                        launcher.launch(Manifest.permission.CAMERA)
+                    }
+                },
+                modifier = Modifier.padding(top = 12.dp)
+            ) { Text(if (permanentlyDenied) "Открыть настройки" else "Разрешить камеру") }
             Button(onClick = onClose, modifier = Modifier.padding(top = 8.dp)) { Text("Закрыть") }
         }
         return

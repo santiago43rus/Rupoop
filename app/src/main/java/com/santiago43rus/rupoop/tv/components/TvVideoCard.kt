@@ -56,11 +56,8 @@ fun TvVideoCard(
         else -> "Rutube"
     }
 
-    val isLiveStream = video.duration == 0 || (video.duration == null && (
-        video.tags?.any { it.contains("live", ignoreCase = true) || it.contains("эфир", ignoreCase = true) } == true ||
-        video.title.contains("прямой эфир", ignoreCase = true) ||
-        video.title.contains("live", ignoreCase = true)
-    ))
+    val isLiveStream = video.isActiveLiveStream
+    val isStreamRecord = video.isStreamRecord
 
     Card(
         onClick = onClick,
@@ -119,6 +116,42 @@ fun TvVideoCard(
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold
                         )
+                    }
+                } else if (isStreamRecord) {
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .background(Color(0xFFD84315), RoundedCornerShape(4.dp))
+                                .padding(horizontal = 5.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = "ЗАПИСЬ",
+                                color = Color.White,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        val duration = video.duration
+                        if (duration != null && duration > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .background(Color.Black.copy(alpha = 0.85f), RoundedCornerShape(4.dp))
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = formatDuration(duration.toLong()),
+                                    color = Color.White,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                        }
                     }
                 } else {
                     val duration = video.duration
@@ -187,8 +220,13 @@ fun TvVideoCard(
                     Spacer(modifier = Modifier.height(2.dp))
                     val viewsText = if (video.hits != null && video.hits > 0) formatViewCount(video.hits) else ""
                     val timeAgoText = formatTimeAgo(video.publicationTs ?: video.createdTs)
+                    val authorLabel = video.author?.name?.takeIf { it.isNotBlank() } ?: platformName
                     val sep1 = if (viewsText.isNotEmpty()) " • " else ""
-                    val line2Text = if (isLordfilm) platformName else "$platformName$sep1$viewsText"
+                    val line2Text = when {
+                        isLordfilm -> platformName
+                        isLiveStream && viewsText.isNotEmpty() -> "$authorLabel • $viewsText зрителей"
+                        else -> "$authorLabel$sep1$viewsText"
+                    }
                     Text(
                         text = line2Text,
                         color = colorScheme.onSurfaceVariant,

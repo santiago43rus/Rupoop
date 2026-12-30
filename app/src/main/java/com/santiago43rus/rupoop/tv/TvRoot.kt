@@ -9,6 +9,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.LibraryBooks
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Subscriptions
@@ -41,6 +42,7 @@ import com.santiago43rus.rupoop.util.PlayerState
 
 enum class TvNavSection(val title: String, val icon: ImageVector) {
     HOME("Главная", Icons.Default.Home),
+    LIVE("Стримы", Icons.Default.LiveTv),
     SUBSCRIPTIONS("Подписки", Icons.Default.Subscriptions),
     SEARCH("Поиск", Icons.Default.Search),
     LIBRARY("Библиотека", Icons.AutoMirrored.Filled.LibraryBooks),
@@ -292,6 +294,21 @@ fun TvRoot(
                                         onLoadMoreHome = { vm.loadHome(true) }
                                     )
                                 }
+                                TvNavSection.LIVE -> {
+                                    TvHomeScreen(
+                                        homeVideos = vm.liveVideos,
+                                        watchHistory = vm.userRegistry.watchHistory,
+                                        isLoadingMore = vm.isLiveLoadingMore,
+                                        onVideoSelected = { video, list ->
+                                            vm.playVideo(video, list)
+                                            vm.playerState = PlayerState.FULL
+                                        },
+                                        onVideoMenuClick = { video ->
+                                            activeMenuVideo = video
+                                        },
+                                        onLoadMoreHome = { vm.loadLiveStreams(true) }
+                                    )
+                                }
                                 TvNavSection.SUBSCRIPTIONS -> {
                                     TvSubscriptionsScreen(
                                         userRegistry = vm.userRegistry,
@@ -326,6 +343,13 @@ fun TvRoot(
                                         onSortOptionSelect = { vm.selectSearchSortOption(it) },
                                         selectedDurationFilter = vm.selectedSearchDurationFilter,
                                         onDurationFilterSelect = { vm.selectSearchDurationFilter(it) },
+                                        selectedStreamFilter = vm.selectedSearchStreamFilter,
+                                        onStreamFilterSelect = { vm.selectSearchStreamFilter(it) },
+                                        searchChannels = vm.searchChannels,
+                                        onAuthorSelected = { author ->
+                                            viewingAuthor = author
+                                            vm.loadAuthorVideos(author, false)
+                                        },
                                         onRemoveSearchQuery = { query -> vm.removeSearchQuery(query) },
                                         onClearSearchHistory = { vm.clearSearchHistory() },
                                         onCloseSearch = {
@@ -410,7 +434,16 @@ fun TvRoot(
                     isInWatchLater = isInWatchLater,
                     isInLiked = isInLiked,
                     onAction = { action ->
-                        vm.handleVideoMoreAction(video, action)
+                        if (action == "open_channel") {
+                            video.author?.let { author ->
+                                returnToPlayerFromAuthor = vm.playerState == PlayerState.FULL
+                                if (returnToPlayerFromAuthor) vm.exoPlayer.pause()
+                                viewingAuthor = author
+                                vm.loadAuthorVideos(author, false)
+                            }
+                        } else {
+                            vm.handleVideoMoreAction(video, action)
+                        }
                     },
                     onDismiss = { activeMenuVideo = null }
                 )

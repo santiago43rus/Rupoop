@@ -90,6 +90,20 @@ class LanSyncManager(
         return false
     }
 
+    /** Обновить статус разрешения (например, после возврата из системных настроек). */
+    fun refreshPermissionState() {
+        if (!prefs.enabled) {
+            status.value = LanStatus.Disabled
+            return
+        }
+        if (hasPermission()) {
+            start()
+        } else {
+            stop()
+            status.value = LanStatus.NoPermission
+        }
+    }
+
     // ───── жизненный цикл ─────
     @Synchronized
     fun start() {

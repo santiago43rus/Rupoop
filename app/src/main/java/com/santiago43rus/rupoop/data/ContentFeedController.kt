@@ -350,13 +350,22 @@ class ContentFeedController(
                     } else {
                         val filteredNewVideos = filterHiddenAndDisliked(rawResults)
                         val combined = if (isLoadMore) (authorVideos + filteredNewVideos) else filteredNewVideos
-                        authorVideos = if (platform == "OK") {
-                            combined.distinctBy { it.videoUrl }
-                        } else {
-                            combined.sortedWith(
-                                compareByDescending<SearchResult> { it.publicationTs ?: "" }
-                                    .thenByDescending { it.createdTs ?: "" }
-                            ).distinctBy { it.videoUrl }
+                        val deduped = combined.distinctBy { it.videoUrl }
+                        val sortOrder = getAuthorSortOrder()
+                        authorVideos = when (sortOrder) {
+                            "publication_ts" -> deduped.sortedWith(
+                                compareBy<SearchResult> { it.publicationTs ?: it.createdTs ?: "9999" }
+                            )
+                            "-hits" -> deduped.sortedByDescending { it.hits ?: 0 }
+                            "-duration" -> deduped.sortedByDescending { it.duration ?: 0 }
+                            else -> if (platform == "OK") {
+                                deduped
+                            } else {
+                                deduped.sortedWith(
+                                    compareByDescending<SearchResult> { it.publicationTs ?: "" }
+                                        .thenByDescending { it.createdTs ?: "" }
+                                )
+                            }
                         }
                     }
                 } catch (e: Exception) {

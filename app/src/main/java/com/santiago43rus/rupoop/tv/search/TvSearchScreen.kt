@@ -5,10 +5,13 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -21,25 +24,33 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.*
+import coil.compose.AsyncImage
+import com.santiago43rus.rupoop.data.Author
 import com.santiago43rus.rupoop.data.SearchDurationFilter
 import com.santiago43rus.rupoop.data.SearchResult
 import com.santiago43rus.rupoop.data.SearchSortOption
 import com.santiago43rus.rupoop.data.SearchSource
+import com.santiago43rus.rupoop.data.SearchStreamFilter
 import com.santiago43rus.rupoop.data.WatchHistoryItem
 import com.santiago43rus.rupoop.tv.components.TvRow
+import com.santiago43rus.rupoop.util.formatViewCount
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -63,6 +74,10 @@ fun TvSearchScreen(
     onSortOptionSelect: (SearchSortOption) -> Unit = {},
     selectedDurationFilter: SearchDurationFilter = SearchDurationFilter.ALL,
     onDurationFilterSelect: (SearchDurationFilter) -> Unit = {},
+    selectedStreamFilter: SearchStreamFilter = SearchStreamFilter.ALL,
+    onStreamFilterSelect: (SearchStreamFilter) -> Unit = {},
+    searchChannels: List<Author> = emptyList(),
+    onAuthorSelected: (Author) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -82,7 +97,24 @@ fun TvSearchScreen(
     val searchFocusRequester = remember { FocusRequester() }
 
     val pageSize = 12
-    var currentPage by remember(searchQuery, selectedSearchSource) { mutableIntStateOf(1) }
+    var currentPage by remember(
+        searchQuery,
+        selectedSearchSource,
+        selectedSortOption,
+        selectedDurationFilter,
+        selectedStreamFilter
+    ) { mutableIntStateOf(1) }
+    val resultsListState = rememberLazyListState()
+    LaunchedEffect(
+        searchQuery,
+        selectedSearchSource,
+        selectedSortOption,
+        selectedDurationFilter,
+        selectedStreamFilter,
+        currentPage
+    ) {
+        resultsListState.scrollToItem(0)
+    }
     val totalPages = remember(searchResults) {
         if (searchResults.isEmpty()) 1 else ((searchResults.size + pageSize - 1) / pageSize)
     }
@@ -275,13 +307,37 @@ fun TvSearchScreen(
             }
         }
 
-        // Сортировка и фильтр по длительности
+        // Фильтр по типу (Видео/Эфир/Записи), сортировка и длительность
         LazyRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .focusRestorer(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            items(SearchStreamFilter.entries) { filter ->
+                val isSelected = selectedStreamFilter == filter
+                Surface(
+                    onClick = { onStreamFilterSelect(filter) },
+                    shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(8.dp)),
+                    colors = ClickableSurfaceDefaults.colors(
+                        containerColor = if (isSelected) {
+                            if (filter == SearchStreamFilter.LIVE) Color(0xFFD32F2F) else colorScheme.primaryContainer
+                        } else colorScheme.surfaceVariant,
+                        contentColor = if (isSelected) {
+                            if (filter == SearchStreamFilter.LIVE) Color.White else colorScheme.onPrimaryContainer
+                        } else colorScheme.onSurface,
+                        focusedContainerColor = colorScheme.primary,
+                        focusedContentColor = colorScheme.onPrimary
+                    )
+                ) {
+                    Text(
+                        text = filter.displayName,
+                        fontSize = 13.sp,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
+            }
             items(SearchSortOption.entries) { option ->
                 val isSelected = selectedSortOption == option
                 Surface(
@@ -456,18 +512,73 @@ fun TvSearchScreen(
                     }
                 }
             }
-        } else if (searchResults.isNotEmpty()) {
+        } else if (searchResults.isNotEmpty() || searchChannels.isNotEmpty()) {
             val startIndex = (currentPage - 1) * pageSize
             val pageVideos = searchResults.drop(startIndex).take(pageSize)
             val chunkedResults = pageVideos.chunked(4)
 
             LazyColumn(
+                state = resultsListState,
                 modifier = Modifier
                     .fillMaxSize()
                     .focusRestorer(),
                 verticalArrangement = Arrangement.spacedBy(20.dp),
                 contentPadding = PaddingValues(vertical = 8.dp)
             ) {
+                if (searchChannels.isNotEmpty() && selectedStreamFilter == SearchStreamFilter.ALL && currentPage == 1) {
+                    item(key = "tv_search_channels") {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Каналы", color = colorScheme.onSurfaceVariant, fontSize = 15.sp, modifier = Modifier.padding(start = 4.dp))
+                            LazyRow(
+                                modifier = Modifier.fillMaxWidth().focusRestorer(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                items(searchChannels, key = { "${it.platform}_${it.id ?: it.name}" }) { ch ->
+                                    val badge = when (ch.platform?.uppercase()) {
+                                        "VK" -> "VK"
+                                        "RUTUBE" -> "Rutube"
+                                        else -> ch.platform ?: ""
+                                    }
+                                    Surface(
+                                        onClick = { onAuthorSelected(ch) },
+                                        shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(10.dp)),
+                                        colors = ClickableSurfaceDefaults.colors(
+                                            containerColor = colorScheme.surfaceVariant,
+                                            contentColor = colorScheme.onSurface,
+                                            focusedContainerColor = colorScheme.primary,
+                                            focusedContentColor = colorScheme.onPrimary
+                                        ),
+                                        modifier = Modifier.width(230.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            AsyncImage(
+                                                model = ch.avatarUrl ?: "",
+                                                contentDescription = ch.name,
+                                                modifier = Modifier.size(44.dp).clip(CircleShape).background(colorScheme.background),
+                                                contentScale = ContentScale.Crop
+                                            )
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(ch.name, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                val subText = buildList {
+                                                    if (badge.isNotEmpty()) add(badge)
+                                                    ch.subscribersCount?.takeIf { it > 0 }?.let { add("${formatViewCount(it)} подп.") }
+                                                }.joinToString(" • ")
+                                                if (subText.isNotEmpty()) {
+                                                    Text(subText, fontSize = 11.sp, color = colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 items(chunkedResults) { rowVideos ->
                     TvRow(
                         title = "",

@@ -41,7 +41,63 @@ data class SearchResult(
     val tags: List<String>? = emptyList(),
     @SerialName("created_ts") val createdTs: String? = null,
     @SerialName("publication_ts") val publicationTs: String? = null,
-    val hits: Int? = null
+    val hits: Int? = null,
+    @SerialName("is_livestream") val isLivestream: Boolean? = null,
+    @SerialName("is_on_air") val isOnAir: Boolean? = null,
+    @SerialName("stream_type") val streamType: String? = null,
+    val isLiveOverride: Boolean? = null,
+    val isStreamRecordOverride: Boolean? = null
+) {
+    val isActiveLiveStream: Boolean
+        get() {
+            if (isLiveOverride != null) return isLiveOverride
+            if (isStreamRecordOverride == true) return false
+            if (isOnAir == true) return true
+            if (isLivestream == true) {
+                if (isOnAir == false) return false
+                if (streamType.equals("broadcast", ignoreCase = true)) return true
+                return (duration ?: 0) == 0
+            }
+            val lowerUrl = videoUrl.lowercase()
+            if (lowerUrl.contains("live.vkvideo.ru/") || lowerUrl.contains("vkplay.live/")) {
+                return (duration ?: 0) == 0
+            }
+            return false
+        }
+
+    val isStreamRecord: Boolean
+        get() {
+            if (isActiveLiveStream) return false
+            if (isStreamRecordOverride != null) return isStreamRecordOverride
+            if (isLivestream == true && isOnAir == false) return true
+            val st = streamType?.lowercase()
+            if (st == "record" || st == "archive" || st == "vod") return true
+            val lowerUrl = videoUrl.lowercase()
+            if (lowerUrl.contains("vkvideo.ru/live-") || lowerUrl.contains("vk.com/live-")) {
+                return (duration ?: 0) > 0
+            }
+            return false
+        }
+}
+
+@Serializable
+data class AuthorSearchResponse(
+    val count: Int = 0,
+    @SerialName("has_next") val hasNext: Boolean = false,
+    val results: List<AuthorSearchItem> = emptyList()
+)
+
+@Serializable
+data class AuthorSearchItem(
+    val id: Long,
+    val name: String,
+    val description: String? = null,
+    val picture: String? = null,
+    val icon: String? = null,
+    @SerialName("absolute_url") val absoluteUrl: String? = null,
+    @SerialName("video_count") val videoCount: Int? = null,
+    @SerialName("subscribers_count") val subscribersCount: Int? = null,
+    @SerialName("is_official") val isOfficial: Boolean = false
 )
 
 @Serializable
@@ -50,7 +106,9 @@ data class Author(
     val name: String,
     @SerialName("avatar_url") val avatarUrl: String? = null,
     val platform: String? = null,
-    val url: String? = null
+    val url: String? = null,
+    val subscribersCount: Int? = null,
+    val videoCount: Int? = null
 )
 
 @Serializable

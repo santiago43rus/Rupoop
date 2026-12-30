@@ -46,8 +46,39 @@ class MainActivity : ComponentActivity() {
 
     private val lanPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { _ ->
-        appViewModel?.lan?.start()
+    ) { granted ->
+        if (granted) {
+            appViewModel?.lan?.start()
+        } else {
+            val perm = com.santiago43rus.rupoop.lan.LanSyncManager.LOCAL_NETWORK_PERMISSION
+            if (Build.VERSION.SDK_INT >= 37 && PermissionUtils.isPermanentlyDenied(this, perm)) {
+                Toast.makeText(
+                    this,
+                    "Разрешите доступ к локальной сети в настройках приложения",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+            appViewModel?.lan?.refreshPermissionState()
+        }
+    }
+
+    private fun requestLanPermission() {
+        val perm = com.santiago43rus.rupoop.lan.LanSyncManager.LOCAL_NETWORK_PERMISSION
+        if (Build.VERSION.SDK_INT < 37 || PermissionUtils.isGranted(this, perm)) {
+            appViewModel?.lan?.start()
+            return
+        }
+        if (PermissionUtils.isPermanentlyDenied(this, perm)) {
+            Toast.makeText(
+                this,
+                "Откройте Разрешения → Локальная сеть и включите доступ",
+                Toast.LENGTH_LONG
+            ).show()
+            PermissionUtils.openAppSettings(this)
+            return
+        }
+        PermissionUtils.markAsked(this, perm)
+        lanPermissionLauncher.launch(perm)
     }
 
     private val pipReceiver = object : BroadcastReceiver() {
@@ -203,7 +234,7 @@ class MainActivity : ComponentActivity() {
             val vm: AppViewModel = viewModel()
             appViewModel = vm
             vm.onRequestPip = { enterPipMode() }
-            vm.onRequestLanPermission = { lanPermissionLauncher.launch("android.permission.ACCESS_LOCAL_NETWORK") }
+            vm.onRequestLanPermission = { requestLanPermission() }
             LaunchedEffect(Unit) { vm.lan.start() }
             LaunchedEffect(pendingPairLink) {
                 pendingPairLink?.let { link ->
@@ -296,7 +327,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        appViewModel?.lan?.start()
+        appViewModel?.lan?.refreshPermissionState()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        appViewModel?.lan?.refreshPermissionState()
     }
 
     override fun onStop() {

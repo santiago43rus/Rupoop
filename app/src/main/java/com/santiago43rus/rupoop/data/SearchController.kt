@@ -48,6 +48,13 @@ enum class SearchDurationFilter(val displayName: String) {
     LONG("> 20 мин")
 }
 
+enum class SearchStreamFilter(val displayName: String) {
+    ALL("Все типы"),
+    VIDEOS("Видео"),
+    LIVE("В эфире"),
+    RECORDS("Записи стримов")
+}
+
 private data class SourceCacheKey(
     val query: String,
     val ordering: String?,
@@ -95,13 +102,16 @@ class SearchController(
     var searchSortOrder by mutableStateOf<String?>(null) // null = default, "-created_ts" = newest
     var selectedSortOption by mutableStateOf(SearchSortOption.RELEVANCE)
     var selectedDurationFilter by mutableStateOf(SearchDurationFilter.ALL)
+    var selectedStreamFilter by mutableStateOf(SearchStreamFilter.ALL)
     var selectedSearchSource by mutableStateOf(SearchSource.ALL)
+    var searchChannels by mutableStateOf<List<Author>>(emptyList())
     var isSearching by mutableStateOf(false)
     var searchError by mutableStateOf(false)
 
     private var lastRawResults: List<SearchResult> = emptyList()
     private var activeSearchJob: Job? = null
     private var activeSuggestJob: Job? = null
+    private var activeChannelsJob: Job? = null
     private var activeSearchGeneration: Long = 0L
 
     private val searchCache = object : LinkedHashMap<SourceCacheKey, CacheEntry>(32, 0.75f, true) {
@@ -167,15 +177,68 @@ class SearchController(
         }
     }
 
+    fun selectStreamFilter(filter: SearchStreamFilter) {
+        val changed = selectedStreamFilter != filter
+        selectedStreamFilter = filter
+        if (lastRawResults.isNotEmpty()) {
+            val refined = applySortAndDurationFilter(lastRawResults)
+            updateSearchStates(searchQuery, refined, searchSortOrder, false, true)
+        }
+        // Подгружаем стримы при выборе фильтра «В эфире» / «Записи стримов»
+        if (changed && (filter == SearchStreamFilter.LIVE || filter == SearchStreamFilter.RECORDS) && searchQuery.isNotBlank()) {
+            fetchExtraLiveStreams(searchQuery.trim(), activeSearchGeneration)
+        }
+    }
+
+    private fun fetchExtraLiveStreams(query: String, generation: Long) {
+        val source = selectedSearchSource
+        if (source == SearchSource.OK || source == SearchSource.LORDFILM) return
+        scope.launch {
+            val extra = mutableListOf<SearchResult>()
+            try {
+                if (source == SearchSource.ALL || source == SearchSource.RUTUBE) {
+                    val rutubeLive = withContext(Dispatchers.IO) {
+                        try {
+                            RetrofitClient.api.searchVideos(query, ordering = searchSortOrder, isLivestream = "true").results
+                        } catch (_: Exception) {
+                            emptyList()
+                        }
+                    }
+                    extra.addAll(rutubeLive)
+                }
+                if (source == SearchSource.ALL || source == SearchSource.VK) {
+                    val vkLive = withContext(Dispatchers.IO) {
+                        try {
+                            VkSearchEngine.searchLiveStreams(query)
+                        } catch (_: Exception) {
+                            emptyList()
+                        }
+                    }
+                    extra.addAll(vkLive)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            }
+            if (generation != activeSearchGeneration || extra.isEmpty()) return@launch
+            val merged = (filterHiddenAndDisliked(extra) + lastRawResults).distinctBy { it.videoUrl }
+            lastRawResults = merged
+            val refined = applySortAndDurationFilter(merged)
+            updateSearchStates(searchQuery, refined, searchSortOrder, false, true)
+        }
+    }
+
     internal fun applySortAndDurationFilter(items: List<SearchResult>): List<SearchResult> {
-        if (selectedDurationFilter == SearchDurationFilter.ALL && selectedSortOption == SearchSortOption.RELEVANCE) {
-            return items
+        val streamFiltered = when (selectedStreamFilter) {
+            SearchStreamFilter.ALL -> items
+            SearchStreamFilter.VIDEOS -> items.filter { !it.isActiveLiveStream && !it.isStreamRecord }
+            SearchStreamFilter.LIVE -> items.filter { it.isActiveLiveStream }
+            SearchStreamFilter.RECORDS -> items.filter { it.isStreamRecord }
         }
         val filtered = when (selectedDurationFilter) {
-            SearchDurationFilter.ALL -> items
-            SearchDurationFilter.SHORT -> items.filter { (it.duration ?: 0) in 1..240 }
-            SearchDurationFilter.MEDIUM -> items.filter { (it.duration ?: 0) in 241..1200 }
-            SearchDurationFilter.LONG -> items.filter { (it.duration ?: 0) > 1200 }
+            SearchDurationFilter.ALL -> streamFiltered
+            SearchDurationFilter.SHORT -> streamFiltered.filter { !it.isActiveLiveStream && (it.duration ?: 0) in 1..240 }
+            SearchDurationFilter.MEDIUM -> streamFiltered.filter { !it.isActiveLiveStream && (it.duration ?: 0) in 241..1200 }
+            SearchDurationFilter.LONG -> streamFiltered.filter { !it.isActiveLiveStream && (it.duration ?: 0) > 1200 }
         }
         return when (selectedSortOption) {
             SearchSortOption.RELEVANCE -> filtered
@@ -230,9 +293,12 @@ class SearchController(
         // Immediately cancel any in-flight search in the previous source
         activeSearchJob?.cancel()
         activeSearchJob = null
+        activeChannelsJob?.cancel()
+        activeChannelsJob = null
         val generation = ++activeSearchGeneration
         selectedSearchSource = source
         lastRawResults = emptyList()
+        searchChannels = emptyList()
         searchError = false
 
         val requestNav = getCurrentNav()
@@ -262,10 +328,13 @@ class SearchController(
             // Reset search cleanly (used by TV "Сбросить" button)
             activeSearchJob?.cancel()
             activeSearchJob = null
+            activeChannelsJob?.cancel()
+            activeChannelsJob = null
             activeSearchGeneration++
             searchQuery = ""
             searchSuggestions = emptyList()
             lastRawResults = emptyList()
+            searchChannels = emptyList()
             isSearching = false
             searchError = false
             updateSearchStates("", emptyList(), ordering, false, getIsSearchVisible())
@@ -291,6 +360,8 @@ class SearchController(
         // Immediately cancel any previous search before launching the new one
         activeSearchJob?.cancel()
         activeSearchJob = null
+        activeChannelsJob?.cancel()
+        activeChannelsJob = null
         val generation = ++activeSearchGeneration
 
         setIsSearchVisible(true)
@@ -299,6 +370,7 @@ class SearchController(
 
         val requestNav = getCurrentNav()
         lastRawResults = emptyList()
+        searchChannels = emptyList()
         searchError = false
         updateSearchStates(trimmed, emptyList(), ordering, false, true)
 
@@ -324,6 +396,8 @@ class SearchController(
         generation: Long,
         replaceStackTop: Boolean
     ) {
+        launchChannelSearch(query, source, generation)
+
         // Fast path: serve from in-memory cache immediately with zero network I/O
         if (source != SearchSource.ALL) {
             val cached = getCachedSourceResults(query, ordering, source)
@@ -485,6 +559,60 @@ class SearchController(
         }
     }
 
+    private fun launchChannelSearch(query: String, source: SearchSource, generation: Long) {
+        activeChannelsJob?.cancel()
+        if (source == SearchSource.OK || source == SearchSource.LORDFILM) {
+            searchChannels = emptyList()
+            return
+        }
+        activeChannelsJob = scope.launch {
+            val found = mutableListOf<Author>()
+            if (source == SearchSource.ALL || source == SearchSource.RUTUBE) {
+                val rtAuthors = withContext(Dispatchers.IO) {
+                    try {
+                        RetrofitClient.api.searchAuthors(query).results.map { item ->
+                            Author(
+                                id = item.id,
+                                name = item.name,
+                                avatarUrl = item.icon ?: item.picture,
+                                platform = "RUTUBE",
+                                url = item.absoluteUrl,
+                                subscribersCount = item.subscribersCount,
+                                videoCount = item.videoCount
+                            )
+                        }.take(8)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w("Rupoop", "Rutube channel search error", e)
+                        emptyList()
+                    }
+                }
+                found.addAll(rtAuthors)
+            }
+            if (source == SearchSource.ALL || source == SearchSource.VK) {
+                val vkCached = getCachedSourceResults(query, null, SearchSource.VK)
+                if (vkCached != null) {
+                    found.addAll(VkSearchEngine.extractChannelsFromResults(vkCached, query).take(6))
+                } else if (source == SearchSource.VK) {
+                    val vkRes = withContext(Dispatchers.IO) {
+                        try {
+                            VkSearchEngine.search(query)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            emptyList()
+                        }
+                    }
+                    found.addAll(VkSearchEngine.extractChannelsFromResults(vkRes, query).take(6))
+                }
+            }
+            if (generation == activeSearchGeneration) {
+                searchChannels = found.distinctBy { "${it.platform}_${it.id ?: it.name.lowercase()}" }
+            }
+        }
+    }
+
     private suspend fun executeSingleSourceSearch(
         query: String,
         ordering: String?,
@@ -493,7 +621,18 @@ class SearchController(
         when (source) {
             SearchSource.RUTUBE -> {
                 try {
-                    RetrofitClient.api.searchVideos(query, ordering = ordering).results
+                    val wantLive = selectedStreamFilter == SearchStreamFilter.LIVE || selectedStreamFilter == SearchStreamFilter.RECORDS
+                    val normal = RetrofitClient.api.searchVideos(
+                        query,
+                        ordering = ordering,
+                        isLivestream = if (wantLive) "true" else null
+                    ).results
+                    if (!wantLive) {
+                        normal
+                    } else {
+                        val fallback = RetrofitClient.api.searchVideos(query, ordering = ordering).results
+                        (normal + fallback).distinctBy { it.videoUrl }
+                    }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -501,7 +640,26 @@ class SearchController(
                     emptyList()
                 }
             }
-            SearchSource.VK -> VkSearchEngine.search(query)
+            SearchSource.VK -> {
+                val regular = VkSearchEngine.search(query)
+                val live = try {
+                    VkSearchEngine.searchLiveStreams(query)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    emptyList()
+                }
+                val combined = (live + regular).distinctBy { it.videoUrl }
+                // Обновляем каналы VK на основе свежих результатов поиска
+                val vkChannels = VkSearchEngine.extractChannelsFromResults(combined, query).take(6)
+                if (vkChannels.isNotEmpty()) {
+                    scope.launch(Dispatchers.Main) {
+                        val existing = searchChannels.filterNot { it.platform.equals("VK", ignoreCase = true) }
+                        searchChannels = (existing + vkChannels).distinctBy { "${it.platform}_${it.id ?: it.name.lowercase()}" }
+                    }
+                }
+                combined
+            }
             SearchSource.OK -> OkSearchEngine.search(query)
             SearchSource.LORDFILM -> LordfilmSearchEngine.search(query)
             SearchSource.ALL -> emptyList()

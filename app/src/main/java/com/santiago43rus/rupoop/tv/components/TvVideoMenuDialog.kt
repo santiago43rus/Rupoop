@@ -34,8 +34,15 @@ fun TvVideoMenuDialog(
     onAction: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val items = remember(isInHistory, isInWatchLater, isInLiked, isInPlaylist) {
+    val canOpenChannel = remember(video.videoUrl, video.author) {
+        val lower = video.videoUrl.lowercase()
+        val isLordfilm = lower.contains("lordfilm") || lower.contains("lordserials")
+        val isOk = lower.contains("ok.ru") || lower.contains("odnoklassniki.ru")
+        !isLordfilm && !isOk && video.author != null && video.author.name.isNotBlank()
+    }
+    val items = remember(isInHistory, isInWatchLater, isInLiked, isInPlaylist, canOpenChannel) {
         val list = mutableListOf<TvMenuItem>()
+        if (canOpenChannel) list.add(TvMenuItem("open_channel", "Открыть канал", Icons.Default.AccountCircle))
         if (isInHistory) list.add(TvMenuItem("remove_history", "Удалить из истории", Icons.Default.Delete))
         if (isInWatchLater) list.add(TvMenuItem("remove_later", "Удалить из «Смотреть позже»", Icons.Default.Delete))
         if (isInLiked) list.add(TvMenuItem("remove_liked", "Удалить из понравившихся", Icons.Default.Delete))

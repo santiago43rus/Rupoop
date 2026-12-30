@@ -353,8 +353,8 @@ fun RutubePlayerContainer(vm: AppViewModel, padding: PaddingValues) {
     } else Modifier
 
     Box(modifier = Modifier.fillMaxSize()) {
-        val baseRelatedAlpha = if (vm.isFullscreenVideo) 0f else (1f - realProgress * 1.2f).coerceIn(0f, 1f)
-        val baseRelatedTranslationY = if (vm.isFullscreenVideo) with(density) { 60.dp.toPx() } else with(density) { realProgress * 150.dp.toPx() }
+        val baseRelatedAlpha = if (isActuallyFullscreen) 0f else (1f - realProgress * 1.2f).coerceIn(0f, 1f)
+        val baseRelatedTranslationY = if (isActuallyFullscreen) with(density) { 60.dp.toPx() } else with(density) { realProgress * 150.dp.toPx() }
 
         if (baseRelatedAlpha > 0f) {
             Box(
@@ -585,11 +585,11 @@ fun RutubePlayerContainer(vm: AppViewModel, padding: PaddingValues) {
 
         val currVideo = vm.currentVideo
         val isLocalFile = currVideo?.videoUrl != null && !currVideo.videoUrl.startsWith("http")
-        if ((showMoreVideosState.value || moreVideosDragOffsetState.value != 0f) && (isLandscape || vm.isFullscreenVideo) && vm.relatedVideos.isNotEmpty()) {
+        if ((showMoreVideosState.value || moreVideosDragOffsetState.value != 0f) && (isLandscape || isActuallyFullscreen) && vm.relatedVideos.isNotEmpty()) {
             com.santiago43rus.rupoop.player.MoreVideosOverlay(
                 showMoreVideos = showMoreVideosState.value,
                 onClose = { showMoreVideosState.value = false },
-                isFullscreen = vm.isFullscreenVideo,
+                isFullscreen = isActuallyFullscreen,
                 isLocalFile = isLocalFile,
                 moreVideosDragOffset = moreVideosDragOffsetState.value,
                 currentVideo = currVideo,

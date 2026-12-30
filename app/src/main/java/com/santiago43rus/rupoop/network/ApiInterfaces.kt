@@ -8,8 +8,15 @@ interface RutubeApi {
     suspend fun searchVideos(
         @Query("query") query: String,
         @Query("ordering") ordering: String? = null,
-        @Query("page") page: Int = 1
+        @Query("page") page: Int = 1,
+        @Query("is_livestream") isLivestream: String? = null
     ): SearchResponse
+
+    @GET("api/search/authors/?format=json")
+    suspend fun searchAuthors(
+        @Query("query") query: String,
+        @Query("page") page: Int = 1
+    ): AuthorSearchResponse
 
     // Параметры — как у запроса сайта для ПК (client=wdp, mq=all). Без них в ответе нет 2160p.
     @GET("api/play/options/{id}/?format=json")

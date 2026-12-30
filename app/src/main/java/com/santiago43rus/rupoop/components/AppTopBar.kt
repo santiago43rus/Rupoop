@@ -45,6 +45,7 @@ import com.santiago43rus.rupoop.*
 import com.santiago43rus.rupoop.util.LibrarySubScreen
 import com.santiago43rus.rupoop.util.NavItem
 import com.santiago43rus.rupoop.util.OverlayState
+import com.santiago43rus.rupoop.util.findActivity
 import kotlinx.coroutines.delay
 import java.util.Locale
 
@@ -111,7 +112,33 @@ fun AppTopBar(
 
     // Mic permission launcher
     val micPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) startVoiceInput()
+        if (granted) {
+            startVoiceInput()
+        } else {
+            val activity = context.findActivity()
+            if (activity != null && com.santiago43rus.rupoop.util.PermissionUtils.isPermanentlyDenied(activity, Manifest.permission.RECORD_AUDIO)) {
+                vm.showSnackbar("Включите доступ к микрофону в настройках приложения")
+            }
+        }
+    }
+
+    fun requestVoiceSearch() {
+        if (!SpeechRecognizer.isRecognitionAvailable(context)) {
+            vm.showSnackbar("Голосовой поиск недоступен на этом устройстве")
+            return
+        }
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            startVoiceInput()
+            return
+        }
+        val activity = context.findActivity()
+        if (activity != null && com.santiago43rus.rupoop.util.PermissionUtils.isPermanentlyDenied(activity, Manifest.permission.RECORD_AUDIO)) {
+            vm.showSnackbar("Откройте Разрешения → Микрофон и включите доступ")
+            com.santiago43rus.rupoop.util.PermissionUtils.openAppSettings(context)
+            return
+        }
+        com.santiago43rus.rupoop.util.PermissionUtils.markAsked(context, Manifest.permission.RECORD_AUDIO)
+        micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
     }
 
     val focusRequester = remember { FocusRequester() }
@@ -201,13 +228,7 @@ fun AppTopBar(
                         IconButton(onClick = { vm.isSearchExpanded = true }, modifier = Modifier.size(36.dp)) {
                             Icon(Icons.Default.Search, null, modifier = Modifier.size(20.dp))
                         }
-                        IconButton(onClick = {
-                            if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                                startVoiceInput()
-                            } else {
-                                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                            }
-                        }, modifier = Modifier.size(36.dp)) {
+                        IconButton(onClick = { requestVoiceSearch() }, modifier = Modifier.size(36.dp)) {
                             Icon(
                                 imageVector = if (isListening) Icons.Default.GraphicEq else Icons.Default.Mic,
                                 contentDescription = "Голосовой поиск",
@@ -299,13 +320,7 @@ fun AppTopBar(
                                         Icon(Icons.Default.Close, "Очистить", tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f), modifier = Modifier.size(16.dp))
                                     }
                                 }
-                                IconButton(onClick = {
-                                    if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                                        startVoiceInput()
-                                    } else {
-                                        micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                    }
-                                }, modifier = Modifier.size(28.dp)) {
+                                IconButton(onClick = { requestVoiceSearch() }, modifier = Modifier.size(28.dp)) {
                                     Icon(
                                         imageVector = if (isListening) Icons.Default.GraphicEq else Icons.Default.Mic,
                                         contentDescription = "Голосовой поиск",

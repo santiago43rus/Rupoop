@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.santiago43rus.rupoop.data.DownloadItem
+import com.santiago43rus.rupoop.util.findActivity
 
 @Composable
 fun DownloadsScreen(
@@ -36,32 +37,67 @@ fun DownloadsScreen(
     onPermissionGranted: () -> Unit = {}
 ) {
     val context = LocalContext.current
-    var hasNotificationPermission by remember {
-        mutableStateOf(
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-            } else true
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+
+    fun checkNotification(): Boolean =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        } else true
+
+    fun checkStorage(): Boolean =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_AUDIO) == PackageManager.PERMISSION_GRANTED
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            // На Android 11-12 (API 30-32) WRITE_EXTERNAL_STORAGE не выдаётся/игнорируется из-за Scoped Storage
+            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+        } else {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+        }
+
+    fun requiredStoragePermissions(): Array<String> = when {
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> arrayOf(
+            Manifest.permission.READ_MEDIA_VIDEO,
+            Manifest.permission.READ_MEDIA_AUDIO
+        )
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> arrayOf(
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        )
+        else -> arrayOf(
+            Manifest.permission.READ_EXTERNAL_STORAGE,
+            Manifest.permission.WRITE_EXTERNAL_STORAGE
         )
     }
+
+    var hasNotificationPermission by remember { mutableStateOf(checkNotification()) }
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         hasNotificationPermission = granted
     }
 
-    var hasStoragePermission by remember {
-        mutableStateOf(
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED &&
-                ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_AUDIO) == PackageManager.PERMISSION_GRANTED
-            } else {
-                ContextCompat.checkSelfPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
-            }
-        )
-    }
+    var hasStoragePermission by remember { mutableStateOf(checkStorage()) }
     val storagePermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
         hasStoragePermission = results.values.all { it }
         if (hasStoragePermission) {
             onPermissionGranted()
         }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                hasNotificationPermission = checkNotification()
+                val nowStorage = checkStorage()
+                if (nowStorage && !hasStoragePermission) {
+                    hasStoragePermission = true
+                    onPermissionGranted()
+                } else {
+                    hasStoragePermission = nowStorage
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     LazyColumn(
@@ -104,20 +140,16 @@ fun DownloadsScreen(
                         Spacer(Modifier.width(8.dp))
                         Button(
                             onClick = {
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                    storagePermissionLauncher.launch(
-                                        arrayOf(
-                                            Manifest.permission.READ_MEDIA_VIDEO,
-                                            Manifest.permission.READ_MEDIA_AUDIO
-                                        )
-                                    )
+                                val perms = requiredStoragePermissions()
+                                val activity = context.findActivity()
+                                val permanentlyDenied = activity != null && perms.any {
+                                    com.santiago43rus.rupoop.util.PermissionUtils.isPermanentlyDenied(activity, it)
+                                }
+                                if (permanentlyDenied) {
+                                    com.santiago43rus.rupoop.util.PermissionUtils.openAppSettings(context)
                                 } else {
-                                    storagePermissionLauncher.launch(
-                                        arrayOf(
-                                            Manifest.permission.READ_EXTERNAL_STORAGE,
-                                            Manifest.permission.WRITE_EXTERNAL_STORAGE
-                                        )
-                                    )
+                                    perms.forEach { com.santiago43rus.rupoop.util.PermissionUtils.markAsked(context, it) }
+                                    storagePermissionLauncher.launch(perms)
                                 }
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
@@ -168,7 +200,14 @@ fun DownloadsScreen(
                         Button(
                             onClick = {
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                    permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    val perm = Manifest.permission.POST_NOTIFICATIONS
+                                    val activity = context.findActivity()
+                                    if (activity != null && com.santiago43rus.rupoop.util.PermissionUtils.isPermanentlyDenied(activity, perm)) {
+                                        com.santiago43rus.rupoop.util.PermissionUtils.openAppSettings(context)
+                                    } else {
+                                        com.santiago43rus.rupoop.util.PermissionUtils.markAsked(context, perm)
+                                        permissionLauncher.launch(perm)
+                                    }
                                 }
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE53935)),

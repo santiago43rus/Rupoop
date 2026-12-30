@@ -203,7 +203,14 @@ fun RutubeApp(
         val permissions = mutableListOf<String>()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) permissions.add(Manifest.permission.POST_NOTIFICATIONS)
         if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.Q) permissions.add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
-        if (permissions.isNotEmpty()) permissionLauncher.launch(permissions.toTypedArray())
+        val toRequest = permissions.filter {
+            !com.santiago43rus.rupoop.util.PermissionUtils.isGranted(context, it) &&
+                !com.santiago43rus.rupoop.util.PermissionUtils.wasAsked(context, it)
+        }
+        if (toRequest.isNotEmpty()) {
+            toRequest.forEach { com.santiago43rus.rupoop.util.PermissionUtils.markAsked(context, it) }
+            permissionLauncher.launch(toRequest.toTypedArray())
+        }
     }
 
     LaunchedEffect(deepLinkVideoUrl) {
@@ -259,6 +266,7 @@ fun RutubeApp(
             PlayerState.CLOSED, PlayerState.MINI -> 1f
             PlayerState.FULL -> vm.playerTransitionProgress.coerceIn(0f, 1f)
         }
+        val isActuallyFullscreen = vm.isFullscreenVideo && (config.orientation == Configuration.ORIENTATION_LANDSCAPE || isTablet)
 
         Scaffold(
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -282,7 +290,7 @@ fun RutubeApp(
                     onScrollSubs = { scope.launch { subsListState.animateScrollToItem(0) } },
                     onScrollLib = { scope.launch { libListState.animateScrollToItem(0) } },
                     progress = sharedUiProgress,
-                    isFullscreenVideo = vm.isFullscreenVideo
+                    isFullscreenVideo = isActuallyFullscreen
                 )
             }
         ) { padding ->
@@ -290,9 +298,9 @@ fun RutubeApp(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(bottom = if ((vm.playerState == PlayerState.FULL && vm.isFullscreenVideo) || vm.isSearchExpanded) 0.dp else padding.calculateBottomPadding())
+                        .padding(bottom = if ((vm.playerState == PlayerState.FULL && isActuallyFullscreen) || vm.isSearchExpanded) 0.dp else padding.calculateBottomPadding())
                 ) {
-                    if (!vm.isFullscreenVideo && !vm.isHiddenVideosVisible) {
+                    if (!isActuallyFullscreen && !vm.isHiddenVideosVisible) {
                         AppTopBar(vm = vm, searchState = searchState, focusManager = focusManager, authLauncher = authLauncher, onSearch = {
                             scope.launch { homeListState.scrollToItem(0) }
                         })
@@ -372,10 +380,10 @@ fun RutubeApp(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(bottom = if (vm.isFullscreenVideo) 24.dp else if (vm.playerState == PlayerState.FULL) 24.dp else if (vm.playerState == PlayerState.MINI) 134.dp else 74.dp)
-                .padding(horizontal = if (vm.isFullscreenVideo) 24.dp else 16.dp)
-                .then(if (!vm.isFullscreenVideo) Modifier.navigationBarsPadding() else Modifier),
-            contentAlignment = if (vm.isFullscreenVideo) Alignment.BottomStart else Alignment.BottomCenter
+                .padding(bottom = if (isActuallyFullscreen) 24.dp else if (vm.playerState == PlayerState.FULL) 24.dp else if (vm.playerState == PlayerState.MINI) 134.dp else 74.dp)
+                .padding(horizontal = if (isActuallyFullscreen) 24.dp else 16.dp)
+                .then(if (!isActuallyFullscreen) Modifier.navigationBarsPadding() else Modifier),
+            contentAlignment = if (isActuallyFullscreen) Alignment.BottomStart else Alignment.BottomCenter
         ) {
             SnackbarHost(hostState = snackbarHostState) { data ->
                 Snackbar(
