@@ -23,7 +23,9 @@ object VkVideoParser {
 
     private fun cachedPattern(regex: String, flags: Int): Pattern {
         val key = "$flags:$regex"
-        return patternCache.computeIfAbsent(key) { Pattern.compile(regex, flags) }
+        patternCache[key]?.let { return it }
+        val compiled = Pattern.compile(regex, flags)
+        return patternCache.putIfAbsent(key, compiled) ?: compiled
     }
 
     fun isVkUrl(url: String): Boolean {

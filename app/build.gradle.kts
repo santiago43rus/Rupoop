@@ -23,7 +23,7 @@ android {
 
     defaultConfig {
         applicationId = "com.santiago43rus.rupoop"
-        minSdk = 28
+        minSdk = 23
         targetSdk = 37
         versionCode = 11
         versionName = "1.1.1"

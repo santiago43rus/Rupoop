@@ -353,11 +353,18 @@ class UserRegistryManager(private val context: Context) {
         try {
             val tmp = File(context.filesDir, "user_registry.json.tmp")
             tmp.writeText(json.encodeToString(data))
-            java.nio.file.Files.move(
-                tmp.toPath(), registryFile.toPath(),
-                java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-                java.nio.file.StandardCopyOption.ATOMIC_MOVE
-            )
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                java.nio.file.Files.move(
+                    tmp.toPath(), registryFile.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE
+                )
+            } else {
+                if (!tmp.renameTo(registryFile)) {
+                    tmp.copyTo(registryFile, overwrite = true)
+                    tmp.delete()
+                }
+            }
         } catch (e: Exception) {
             Log.e("UserRegistry", "Save error", e)
         }

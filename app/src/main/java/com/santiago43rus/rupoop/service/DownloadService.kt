@@ -145,7 +145,7 @@ class DownloadService : Service() {
                     if (foregroundVideoId == actionVideoId) {
                         foregroundVideoId = null
                         isServiceForeground = false
-                        stopForegroundSafely(STOP_FOREGROUND_REMOVE)
+                        stopForegroundSafely(removeNotification = true)
                     }
                     manager?.cancel(notifId)
                     checkAndStopService()
@@ -166,7 +166,7 @@ class DownloadService : Service() {
                         if (foregroundVideoId == actionVideoId) {
                             foregroundVideoId = null
                             isServiceForeground = false
-                            stopForegroundSafely(STOP_FOREGROUND_DETACH)
+                            stopForegroundSafely(removeNotification = false)
                         }
                         updateNotification(task.videoId, task.title, if (task.totalSegments > 0) (task.downloadedSegments * 100) / task.totalSegments else 0, task.isAudio, true, "Приостановлено")
                         task.job?.cancel()
@@ -180,7 +180,7 @@ class DownloadService : Service() {
                             if (foregroundVideoId == actionVideoId) {
                                 foregroundVideoId = null
                                 isServiceForeground = false
-                                stopForegroundSafely(STOP_FOREGROUND_DETACH)
+                                stopForegroundSafely(removeNotification = false)
                             }
                             updateNotification(actionVideoId, tracked.title, tracked.progress, isAudioTrack, true, "Приостановлено")
                             downloadTracker.updateStatus(actionVideoId, DownloadStatus.PAUSED)
@@ -325,7 +325,7 @@ class DownloadService : Service() {
         if (nextTask == null) {
             foregroundVideoId = null
             isServiceForeground = false
-            stopForegroundSafely(STOP_FOREGROUND_DETACH)
+            stopForegroundSafely(removeNotification = false)
             if (activeTasks.isEmpty() || activeTasks.values.none { it.isRunning || (!it.isCancelled && !it.isPausedByUser) }) {
                 stopSelf()
             }

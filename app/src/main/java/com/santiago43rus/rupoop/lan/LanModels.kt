@@ -1,8 +1,8 @@
 package com.santiago43rus.rupoop.lan
 
+import com.santiago43rus.rupoop.util.Base64Compat
 import java.net.URLDecoder
 import java.net.URLEncoder
-import java.util.Base64
 
 /** Сопряжённое устройство. [key] — общий ключ пары, получен при сопряжении. */
 data class LanPeer(
@@ -58,7 +58,7 @@ object PairingQr {
     private fun dec(s: String) = URLDecoder.decode(s, "UTF-8")
 
     fun build(d: Data): String {
-        val k = Base64.getUrlEncoder().withoutPadding().encodeToString(d.key)
+        val k = Base64Compat.encodeUrlSafeNoPadding(d.key)
         return "$SCHEME://pair?v=1&id=${d.deviceId}&h=${enc(d.host)}&p=${d.port}&k=$k&n=${enc(d.name.take(32))}"
     }
 
@@ -82,7 +82,7 @@ object PairingQr {
             if (q["v"] != "1") return null
             val id = q["id"] ?: return null
             if (id.length != 32 || !id.all { it in '0'..'9' || it in 'a'..'f' }) return null
-            val key = Base64.getUrlDecoder().decode(q["k"] ?: return null)
+            val key = Base64Compat.decode(q["k"] ?: return null)
             if (key.size != 32) return null
             val port = q["p"]?.toIntOrNull() ?: return null
             if (port !in 1..65535) return null

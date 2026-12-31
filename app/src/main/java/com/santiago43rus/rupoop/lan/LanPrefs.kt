@@ -3,9 +3,9 @@ package com.santiago43rus.rupoop.lan
 import android.content.Context
 import android.os.Build
 import androidx.core.content.edit
+import com.santiago43rus.rupoop.util.Base64Compat
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.Base64
 
 /** Настройки LAN, идентичность устройства и список сопряжённых. Приватные SharedPreferences приложения. */
 class LanPrefs(context: Context) : PeerStore {
@@ -46,7 +46,7 @@ class LanPrefs(context: Context) : PeerStore {
                 LanPeer(
                     deviceId = o.getString("id"),
                     name = o.getString("name"),
-                    key = Base64.getDecoder().decode(o.getString("key")),
+                    key = Base64Compat.decode(o.getString("key")),
                     host = o.optString("host").ifBlank { null },
                     port = o.optInt("port", 0),
                     lastSyncAt = o.optLong("last", 0L),
@@ -63,7 +63,7 @@ class LanPrefs(context: Context) : PeerStore {
         list.forEach {
             arr.put(JSONObject().apply {
                 put("id", it.deviceId); put("name", it.name)
-                put("key", Base64.getEncoder().encodeToString(it.key))
+                put("key", Base64Compat.encode(it.key))
                 put("host", it.host ?: ""); put("port", it.port)
                 put("last", it.lastSyncAt); put("hash", it.lastHash ?: "")
             })

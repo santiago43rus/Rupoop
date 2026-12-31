@@ -3,8 +3,8 @@ package com.santiago43rus.rupoop.parser
 import android.util.Log
 import com.santiago43rus.rupoop.network.RetrofitClient
 import com.santiago43rus.rupoop.network.SearchHttpClient
+import com.santiago43rus.rupoop.util.Base64Compat
 import com.santiago43rus.rupoop.util.HtmlTextUtils
-import java.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -32,7 +32,9 @@ object UnifiedWebVideoParser {
 
     private fun cachedPattern(regex: String, flags: Int): Pattern {
         val key = "$flags:$regex"
-        return patternCache.computeIfAbsent(key) { Pattern.compile(regex, flags) }
+        patternCache[key]?.let { return it }
+        val compiled = Pattern.compile(regex, flags)
+        return patternCache.putIfAbsent(key, compiled) ?: compiled
     }
 
     suspend fun parse(url: String): ParsedVideo? = withContext(Dispatchers.IO) {
@@ -1338,9 +1340,9 @@ object UnifiedWebVideoParser {
                     else -> candidate
                 }
                 val bytes = try {
-                    Base64.getDecoder().decode(padded)
+                    Base64Compat.decode(padded)
                 } catch (_: IllegalArgumentException) {
-                    Base64.getMimeDecoder().decode(padded)
+                    Base64Compat.decode(padded, ignoreInvalid = true)
                 }
                 val decoded = String(bytes, Charsets.UTF_8)
                 val picked = pickBestPlayerJsStream(decoded, baseUrl)

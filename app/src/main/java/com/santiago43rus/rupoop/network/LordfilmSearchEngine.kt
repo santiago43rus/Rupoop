@@ -146,18 +146,20 @@ object LordfilmSearchEngine {
     private val mirrorHealth = ConcurrentHashMap<String, MirrorHealth>()
 
     private fun recordMirrorSuccess(key: String, latencyMs: Long) {
-        mirrorHealth.compute(key) { _, prev ->
+        synchronized(mirrorHealth) {
+            val prev = mirrorHealth[key]
             val avg = if (prev == null) latencyMs else (prev.avgLatencyMs * 3 + latencyMs) / 4
-            MirrorHealth(avgLatencyMs = avg, consecutiveFailures = 0, deadUntilMs = 0L)
+            mirrorHealth[key] = MirrorHealth(avgLatencyMs = avg, consecutiveFailures = 0, deadUntilMs = 0L)
         }
     }
 
     private fun recordMirrorFailure(key: String) {
         val now = System.currentTimeMillis()
-        mirrorHealth.compute(key) { _, prev ->
+        synchronized(mirrorHealth) {
+            val prev = mirrorHealth[key]
             val fails = (prev?.consecutiveFailures ?: 0) + 1
             val deadUntil = if (fails >= CONSECUTIVE_FAIL_THRESHOLD) now + MIRROR_COOLDOWN_MS else 0L
-            MirrorHealth(
+            mirrorHealth[key] = MirrorHealth(
                 avgLatencyMs = prev?.avgLatencyMs ?: 5000L,
                 consecutiveFailures = fails,
                 deadUntilMs = deadUntil

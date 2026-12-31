@@ -34,8 +34,11 @@ fun setScreenOrientation(context: Context, orientation: Int) {
 fun Context.isTv(): Boolean {
     val uiModeManager = getSystemService(Context.UI_MODE_SERVICE) as? android.app.UiModeManager
     return packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
-            uiModeManager?.currentModeType == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
+            uiModeManager?.currentModeType == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION ||
+            !packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
 }
+
+fun isPipSupported(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
 
 fun isAutoRotationEnabled(context: Context): Boolean {
     return try {
@@ -62,7 +65,7 @@ fun hideSystemBars(activity: Activity) {
         val params = activity.window.attributes
         params.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
         activity.window.attributes = params
-    } else {
+    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
         val params = activity.window.attributes
         params.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         activity.window.attributes = params

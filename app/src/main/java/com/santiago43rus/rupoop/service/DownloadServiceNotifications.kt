@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
+import android.os.Build
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import java.util.concurrent.ConcurrentHashMap
@@ -17,7 +18,9 @@ internal val notifIdCounter = AtomicInteger(1000)
 internal val uploadToNotifId = ConcurrentHashMap<String, Int>()
 
 internal fun getOrCreateNotifId(uploadId: String): Int {
-    return uploadToNotifId.computeIfAbsent(uploadId) { notifIdCounter.getAndIncrement() }
+    uploadToNotifId[uploadId]?.let { return it }
+    val created = notifIdCounter.getAndIncrement()
+    return uploadToNotifId.putIfAbsent(uploadId, created) ?: created
 }
 
 // Generation counter per upload. Bumped on every explicit state change (pause/resume/cancel).
@@ -28,11 +31,17 @@ internal fun getOrCreateNotifId(uploadId: String): Int {
 // "Downloading" right after tapping Pause, making it look like the tap had no effect.
 internal val uploadGeneration = ConcurrentHashMap<String, AtomicInteger>()
 
+private fun getOrCreateGeneration(uploadId: String): AtomicInteger {
+    uploadGeneration[uploadId]?.let { return it }
+    val created = AtomicInteger(0)
+    return uploadGeneration.putIfAbsent(uploadId, created) ?: created
+}
+
 internal fun bumpGeneration(uploadId: String): Int =
-    uploadGeneration.computeIfAbsent(uploadId) { AtomicInteger(0) }.incrementAndGet()
+    getOrCreateGeneration(uploadId).incrementAndGet()
 
 internal fun currentGeneration(uploadId: String): Int =
-    uploadGeneration.computeIfAbsent(uploadId) { AtomicInteger(0) }.get()
+    getOrCreateGeneration(uploadId).get()
 
 internal fun DownloadService.getServiceNotification(): Notification {
     return NotificationCompat.Builder(this, CHANNEL_SILENT_ID)
@@ -46,6 +55,7 @@ internal fun DownloadService.getServiceNotification(): Notification {
 }
 
 internal fun DownloadService.createNotificationChannel() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
     val manager = getSystemService(NotificationManager::class.java)
     val serviceChannel = NotificationChannel(CHANNEL_ID, "Download Service", NotificationManager.IMPORTANCE_LOW)
     manager?.createNotificationChannel(serviceChannel)
@@ -208,9 +218,14 @@ internal fun DownloadService.showCompleteNotification(title: String, isAudioTrac
     // free mapping after a short time could be done; for now keep mapping until app restart to avoid collisions
 }
 
-internal fun DownloadService.stopForegroundSafely(flags: Int) {
+internal fun DownloadService.stopForegroundSafely(removeNotification: Boolean) {
     try {
-        stopForeground(flags)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            stopForeground(if (removeNotification) android.app.Service.STOP_FOREGROUND_REMOVE else android.app.Service.STOP_FOREGROUND_DETACH)
+        } else {
+            @Suppress("DEPRECATION")
+            stopForeground(removeNotification)
+        }
     } catch (e: Exception) {
         Log.e("DownloadService", "Error stopping foreground", e)
     }

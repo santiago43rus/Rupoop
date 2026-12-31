@@ -19,9 +19,10 @@ import kotlinx.serialization.json.longOrNull
 import okhttp3.FormBody
 import okhttp3.Request
 import java.net.URLEncoder
-import java.time.Instant
-import java.time.ZoneOffset
-import java.time.format.DateTimeFormatter
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 import java.util.regex.Pattern
 
 data class VkChannelVideosPage(
@@ -36,8 +37,12 @@ object VkSearchEngine {
     private const val AL_VIDEO_URL = "https://vk.com/al_video.php"
     private const val VK_LIVE_FLAG = 0x80000 // 524288 — признак трансляции/стрима в ответе al_video.php
 
-    private val UTC_ISO_FORMATTER: DateTimeFormatter =
-        DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss").withZone(ZoneOffset.UTC)
+    private val UTC_ISO_FORMATTER: ThreadLocal<SimpleDateFormat> = object : ThreadLocal<SimpleDateFormat>() {
+        override fun initialValue(): SimpleDateFormat =
+            SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+            }
+    }
 
     private val OWNER_NAME_PATTERN: Pattern =
         Pattern.compile("""<a[^>]*>(.*?)</a>""", Pattern.CASE_INSENSITIVE or Pattern.DOTALL)
@@ -589,7 +594,7 @@ object VkSearchEngine {
     }
 
     private fun formatUtcIsoSec(epochSec: Long): String? = try {
-        UTC_ISO_FORMATTER.format(Instant.ofEpochSecond(epochSec))
+        UTC_ISO_FORMATTER.get()?.format(Date(epochSec * 1000L))
     } catch (_: Exception) {
         null
     }

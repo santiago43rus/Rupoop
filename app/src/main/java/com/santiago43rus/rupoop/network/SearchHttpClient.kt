@@ -84,7 +84,10 @@ object SearchHttpClient {
             private val cookieStore = ConcurrentHashMap<String, MutableList<Cookie>>()
             override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
                 if (cookies.isEmpty()) return
-                val list = cookieStore.computeIfAbsent(url.host) { mutableListOf() }
+                val list = cookieStore[url.host] ?: run {
+                    val created = mutableListOf<Cookie>()
+                    cookieStore.putIfAbsent(url.host, created) ?: created
+                }
                 synchronized(list) {
                     cookies.forEach { incoming ->
                         list.removeAll { it.name == incoming.name && it.path == incoming.path }
