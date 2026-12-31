@@ -16,11 +16,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.ui.window.Dialog
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -95,6 +99,11 @@ fun TvSearchScreen(
 
     val focusManager = LocalFocusManager.current
     val searchFocusRequester = remember { FocusRequester() }
+    var showSortDialog by remember { mutableStateOf(false) }
+    var showFiltersDialog by remember { mutableStateOf(false) }
+    val activeFiltersCount = (if (selectedStreamFilter != SearchStreamFilter.ALL) 1 else 0) +
+            (if (selectedDurationFilter != SearchDurationFilter.ALL) 1 else 0)
+    val isCustomSort = selectedSortOption != SearchSortOption.RELEVANCE
 
     val pageSize = 12
     var currentPage by remember(
@@ -307,74 +316,66 @@ fun TvSearchScreen(
             }
         }
 
-        // Фильтр по типу (Видео/Эфир/Записи), сортировка и длительность
-        LazyRow(
+        // Компактные кнопки «Сортировка» и «Фильтры» для пульта (D-pad)
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .focusRestorer(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            items(SearchStreamFilter.entries) { filter ->
-                val isSelected = selectedStreamFilter == filter
-                Surface(
-                    onClick = { onStreamFilterSelect(filter) },
-                    shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(8.dp)),
-                    colors = ClickableSurfaceDefaults.colors(
-                        containerColor = if (isSelected) {
-                            if (filter == SearchStreamFilter.LIVE) Color(0xFFD32F2F) else colorScheme.primaryContainer
-                        } else colorScheme.surfaceVariant,
-                        contentColor = if (isSelected) {
-                            if (filter == SearchStreamFilter.LIVE) Color.White else colorScheme.onPrimaryContainer
-                        } else colorScheme.onSurface,
-                        focusedContainerColor = colorScheme.primary,
-                        focusedContentColor = colorScheme.onPrimary
-                    )
+            Surface(
+                onClick = { showSortDialog = true },
+                shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(8.dp)),
+                colors = ClickableSurfaceDefaults.colors(
+                    containerColor = if (isCustomSort) colorScheme.primaryContainer else colorScheme.surfaceVariant,
+                    contentColor = if (isCustomSort) colorScheme.onPrimaryContainer else colorScheme.onSurface,
+                    focusedContainerColor = colorScheme.primary,
+                    focusedContentColor = colorScheme.onPrimary
+                )
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Sort,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
                     Text(
-                        text = filter.displayName,
-                        fontSize = 13.sp,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        text = if (isCustomSort) selectedSortOption.displayName else "Сортировка",
+                        fontSize = 14.sp,
+                        fontWeight = if (isCustomSort) FontWeight.Bold else FontWeight.Normal
                     )
                 }
             }
-            items(SearchSortOption.entries) { option ->
-                val isSelected = selectedSortOption == option
-                Surface(
-                    onClick = { onSortOptionSelect(option) },
-                    shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(8.dp)),
-                    colors = ClickableSurfaceDefaults.colors(
-                        containerColor = if (isSelected) colorScheme.primaryContainer else colorScheme.surfaceVariant,
-                        contentColor = if (isSelected) colorScheme.onPrimaryContainer else colorScheme.onSurface,
-                        focusedContainerColor = colorScheme.primary,
-                        focusedContentColor = colorScheme.onPrimary
-                    )
+
+            Surface(
+                onClick = { showFiltersDialog = true },
+                shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(8.dp)),
+                colors = ClickableSurfaceDefaults.colors(
+                    containerColor = if (activeFiltersCount > 0) colorScheme.primaryContainer else colorScheme.surfaceVariant,
+                    contentColor = if (activeFiltersCount > 0) colorScheme.onPrimaryContainer else colorScheme.onSurface,
+                    focusedContainerColor = colorScheme.primary,
+                    focusedContentColor = colorScheme.onPrimary
+                )
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(
-                        text = option.displayName,
-                        fontSize = 13.sp,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    Icon(
+                        imageVector = Icons.Default.Tune,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
                     )
-                }
-            }
-            items(SearchDurationFilter.entries) { filter ->
-                val isSelected = selectedDurationFilter == filter
-                Surface(
-                    onClick = { onDurationFilterSelect(filter) },
-                    shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(8.dp)),
-                    colors = ClickableSurfaceDefaults.colors(
-                        containerColor = if (isSelected) colorScheme.secondaryContainer else colorScheme.surfaceVariant,
-                        contentColor = if (isSelected) colorScheme.onSecondaryContainer else colorScheme.onSurface,
-                        focusedContainerColor = colorScheme.primary,
-                        focusedContentColor = colorScheme.onPrimary
-                    )
-                ) {
                     Text(
-                        text = filter.displayName,
-                        fontSize = 13.sp,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        text = if (activeFiltersCount > 0) "Фильтры ($activeFiltersCount)" else "Фильтры",
+                        fontSize = 14.sp,
+                        fontWeight = if (activeFiltersCount > 0) FontWeight.Bold else FontWeight.Normal
                     )
                 }
             }
@@ -647,6 +648,197 @@ fun TvSearchScreen(
         } else if (textFieldValue.text.isNotBlank()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text("Ничего не найдено", color = colorScheme.onSurfaceVariant, fontSize = 16.sp)
+            }
+        }
+    }
+
+    if (showSortDialog) {
+        Dialog(onDismissRequest = { showSortDialog = false }) {
+            val selectedFocusRequester = remember { FocusRequester() }
+            LaunchedEffect(Unit) {
+                runCatching { selectedFocusRequester.requestFocus() }
+            }
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                colors = SurfaceDefaults.colors(containerColor = colorScheme.surface),
+                modifier = Modifier.widthIn(min = 320.dp, max = 420.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Сортировка",
+                        color = colorScheme.onSurface,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(bottom = 4.dp)
+                    )
+                    SearchSortOption.entries.forEach { option ->
+                        val isSelected = selectedSortOption == option
+                        Surface(
+                            onClick = {
+                                onSortOptionSelect(option)
+                                showSortDialog = false
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(if (isSelected) Modifier.focusRequester(selectedFocusRequester) else Modifier),
+                            shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(10.dp)),
+                            colors = ClickableSurfaceDefaults.colors(
+                                containerColor = if (isSelected) colorScheme.primaryContainer else colorScheme.surfaceVariant,
+                                contentColor = if (isSelected) colorScheme.onPrimaryContainer else colorScheme.onSurface,
+                                focusedContainerColor = colorScheme.primary,
+                                focusedContentColor = colorScheme.onPrimary
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = option.displayName,
+                                    fontSize = 15.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                )
+                                if (isSelected) {
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showFiltersDialog) {
+        Dialog(onDismissRequest = { showFiltersDialog = false }) {
+            val selectedFocusRequester = remember { FocusRequester() }
+            LaunchedEffect(Unit) {
+                runCatching { selectedFocusRequester.requestFocus() }
+            }
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                colors = SurfaceDefaults.colors(containerColor = colorScheme.surface),
+                modifier = Modifier.widthIn(min = 420.dp, max = 640.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    Text(
+                        text = "Фильтры поиска",
+                        color = colorScheme.onSurface,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Тип контента",
+                            color = colorScheme.onSurfaceVariant,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            SearchStreamFilter.entries.forEach { filter ->
+                                val isSelected = selectedStreamFilter == filter
+                                Surface(
+                                    onClick = { onStreamFilterSelect(filter) },
+                                    modifier = if (isSelected) Modifier.focusRequester(selectedFocusRequester) else Modifier,
+                                    shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(8.dp)),
+                                    colors = ClickableSurfaceDefaults.colors(
+                                        containerColor = if (isSelected) {
+                                            if (filter == SearchStreamFilter.LIVE) Color(0xFFD32F2F) else colorScheme.primaryContainer
+                                        } else colorScheme.surfaceVariant,
+                                        contentColor = if (isSelected) {
+                                            if (filter == SearchStreamFilter.LIVE) Color.White else colorScheme.onPrimaryContainer
+                                        } else colorScheme.onSurface,
+                                        focusedContainerColor = colorScheme.primary,
+                                        focusedContentColor = colorScheme.onPrimary
+                                    )
+                                ) {
+                                    Text(
+                                        text = filter.displayName,
+                                        fontSize = 14.sp,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Длительность",
+                            color = colorScheme.onSurfaceVariant,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            SearchDurationFilter.entries.forEach { filter ->
+                                val isSelected = selectedDurationFilter == filter
+                                Surface(
+                                    onClick = { onDurationFilterSelect(filter) },
+                                    shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(8.dp)),
+                                    colors = ClickableSurfaceDefaults.colors(
+                                        containerColor = if (isSelected) colorScheme.secondaryContainer else colorScheme.surfaceVariant,
+                                        contentColor = if (isSelected) colorScheme.onSecondaryContainer else colorScheme.onSurface,
+                                        focusedContainerColor = colorScheme.primary,
+                                        focusedContentColor = colorScheme.onPrimary
+                                    )
+                                ) {
+                                    Text(
+                                        text = filter.displayName,
+                                        fontSize = 14.sp,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End)
+                    ) {
+                        if (activeFiltersCount > 0) {
+                            Button(
+                                onClick = {
+                                    onStreamFilterSelect(SearchStreamFilter.ALL)
+                                    onDurationFilterSelect(SearchDurationFilter.ALL)
+                                },
+                                colors = ButtonDefaults.colors(
+                                    containerColor = colorScheme.surfaceVariant,
+                                    contentColor = colorScheme.onSurface,
+                                    focusedContainerColor = colorScheme.primary,
+                                    focusedContentColor = colorScheme.onPrimary
+                                )
+                            ) {
+                                Text("Сбросить фильтры")
+                            }
+                        }
+                        Button(
+                            onClick = { showFiltersDialog = false },
+                            colors = ButtonDefaults.colors(
+                                containerColor = colorScheme.primaryContainer,
+                                contentColor = colorScheme.onPrimaryContainer,
+                                focusedContainerColor = colorScheme.primary,
+                                focusedContentColor = colorScheme.onPrimary
+                            )
+                        ) {
+                            Text("Готово")
+                        }
+                    }
+                }
             }
         }
     }

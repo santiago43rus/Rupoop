@@ -27,6 +27,7 @@ import com.santiago43rus.rupoop.clearWatchHistory
 import com.santiago43rus.rupoop.clearSearchHistory
 import com.santiago43rus.rupoop.components.DeleteConfirmationDialog
 import com.santiago43rus.rupoop.isAuthenticated
+import com.santiago43rus.rupoop.playerState
 import androidx.compose.ui.Alignment
 
 @androidx.media3.common.util.UnstableApi
@@ -95,7 +96,11 @@ fun SettingsScreen(
     var clearDialogMessage by remember { mutableStateOf("") }
     var clearDialogShowGist by remember { mutableStateOf(false) }
 
-    LazyColumn(Modifier.fillMaxSize().imePadding().padding(16.dp)) {
+    val bottomContentPadding = if (vm.playerState == PlayerState.MINI) 136.dp else 16.dp
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().imePadding(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottomContentPadding)
+    ) {
         item {
             // ── Внешний вид ──
             Text("Внешний вид", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
@@ -247,6 +252,7 @@ fun SettingsScreen(
             }
 
             var pipEnabled by remember { mutableStateOf(settingsManager.pipEnabled) }
+            val pipSupported = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O
             Surface(
                 shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
@@ -254,11 +260,17 @@ fun SettingsScreen(
             ) {
                 ListItem(
                     headlineContent = { Text("Картинка в картинке (PiP)") },
-                    supportingContent = { Text("Воспроизведение в плавающем окне при выходе из приложения и кнопка в плеере") },
+                    supportingContent = {
+                        Text(
+                            if (pipSupported) "Воспроизведение в плавающем окне при выходе из приложения и кнопка в плеере"
+                            else "Недоступно на Android ниже 8.0"
+                        )
+                    },
                     leadingContent = { Icon(Icons.Default.PictureInPictureAlt, null, tint = Color.Gray) },
                     trailingContent = {
                         Switch(
-                            checked = pipEnabled,
+                            checked = pipSupported && pipEnabled,
+                            enabled = pipSupported,
                             onCheckedChange = { checked ->
                                 pipEnabled = checked
                                 settingsManager.pipEnabled = checked

@@ -99,6 +99,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.O)
     private fun buildPipParams(): PictureInPictureParams {
         val builder = PictureInPictureParams.Builder()
             .setAspectRatio(Rational(16, 9))
@@ -176,6 +177,7 @@ class MainActivity : ComponentActivity() {
     }
 
     fun enterPipMode() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         try {
             enterPictureInPictureMode(buildPipParams())
         } catch (e: Exception) {
@@ -185,6 +187,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val vm = appViewModel ?: return
         if (vm.settingsManager.pipEnabled &&
             vm.currentVideo != null &&
@@ -226,7 +229,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             window.attributes.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-        } else {
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             window.attributes.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         }
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -339,7 +342,7 @@ class MainActivity : ComponentActivity() {
         super.onStop()
         appViewModel?.lan?.stop()
         val vm = appViewModel
-        if (isTv() && vm != null && !vm.isBackgroundPlaybackEnabled && !vm.isAudioOnlyMode) {
+        if (isTv() && vm != null && !vm.isBackgroundPlaybackEnabled) {
             vm.exoPlayer.pause()
         }
     }

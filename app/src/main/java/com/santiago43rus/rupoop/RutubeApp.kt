@@ -193,12 +193,6 @@ fun RutubeApp(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    LaunchedEffect(vm.isSettingsVisible) {
-        if (vm.isSettingsVisible && vm.isPlaying && !vm.isBackgroundPlaybackEnabled) {
-            vm.exoPlayer.pause()
-        }
-    }
-
     LaunchedEffect(Unit) {
         val permissions = mutableListOf<String>()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) permissions.add(Manifest.permission.POST_NOTIFICATIONS)

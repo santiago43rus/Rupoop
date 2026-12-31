@@ -152,7 +152,7 @@ var AppViewModel.relatedVideos: List<SearchResult>
     set(value) { playbackController.relatedVideos = value }
 
 @UnstableApi
-fun AppViewModel.playVideo(video: SearchResult, list: List<SearchResult>? = null, isPlaylist: Boolean = false, audioOnly: Boolean = false) {
+fun AppViewModel.playVideo(video: SearchResult, list: List<SearchResult>? = null, isPlaylist: Boolean = false, audioOnly: Boolean = isAudioOnlyMode) {
     playbackController.playVideo(video, list, isPlaylist, audioOnly)
 }
 fun AppViewModel.playNext() = playbackController.playNext()

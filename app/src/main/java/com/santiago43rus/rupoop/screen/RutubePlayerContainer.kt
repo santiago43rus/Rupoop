@@ -55,7 +55,7 @@ fun lerp(start: Dp, stop: Dp, fraction: Float): Dp = start + (stop - start) * fr
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RutubePlayerContainer(vm: AppViewModel, padding: PaddingValues) {
-    if (vm.playerState == PlayerState.CLOSED || vm.isSettingsVisible) return
+    if (vm.playerState == PlayerState.CLOSED) return
 
     if (vm.isInPipMode) {
         val isAudio = vm.isAudioOnlyMode || vm.currentVideo?.tags?.any { it.equals("audio", ignoreCase = true) } == true || vm.currentVideo?.videoUrl?.endsWith(".m4a") == true
@@ -394,6 +394,8 @@ fun RutubePlayerContainer(vm: AppViewModel, padding: PaddingValues) {
                                     onDownload = { vm.showDownloadDialog = it },
                                     isBackgroundEnabled = vm.isBackgroundPlaybackEnabled,
                                     onBackgroundPlayToggle = { vm.toggleBackgroundPlayback() },
+                                    isAudioOnly = vm.isAudioOnlyMode,
+                                    onAudioOnlyToggle = { vm.toggleAudioOnlyMode() },
                                     episodes = vm.currentEpisodes,
                                     selectedEpisodeIndex = vm.currentEpisodeIndex,
                                     onEpisodeClick = { vm.playEpisode(it) },
@@ -430,6 +432,8 @@ fun RutubePlayerContainer(vm: AppViewModel, padding: PaddingValues) {
                                 alphaProgress = realProgress,
                                 isBackgroundEnabled = vm.isBackgroundPlaybackEnabled,
                                 onBackgroundPlayToggle = { vm.toggleBackgroundPlayback() },
+                                isAudioOnly = vm.isAudioOnlyMode,
+                                onAudioOnlyToggle = { vm.toggleAudioOnlyMode() },
                                 showVideoDetails = false,
                                 isLoading = vm.isLoadingRelated
                             )
@@ -519,7 +523,7 @@ fun RutubePlayerContainer(vm: AppViewModel, padding: PaddingValues) {
                         showMoreVideosState = showMoreVideosState,
                         moreVideosDragOffsetState = moreVideosDragOffsetState,
                         isExpandingToFullscreen = fullscreenDragOffsetY.value > 0f,
-                        onRequestPip = if (vm.settingsManager.pipEnabled) vm.onRequestPip else null,
+                        onRequestPip = if (vm.settingsManager.pipEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) vm.onRequestPip else null,
                         onZoomedChange = { vm.isZoomed = it },
                         externalAudioTracks = vm.availableAudioTracks,
                         selectedExternalAudioTrackId = vm.selectedAudioTrackId,

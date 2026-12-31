@@ -62,8 +62,8 @@ class PlaybackController(
     var isPortraitLocked by mutableStateOf(false)
     var isPlaying by mutableStateOf(false)
     var isBuffering by mutableStateOf(false)
-    var isBackgroundPlaybackEnabled by mutableStateOf(false)
-    var isAudioOnlyMode by mutableStateOf(false)
+    var isBackgroundPlaybackEnabled by mutableStateOf(settingsManager.backgroundPlaybackEnabled)
+    var isAudioOnlyMode by mutableStateOf(settingsManager.audioOnlyMode)
     var isFastForwarding by mutableStateOf(false)
     var isZoomed by mutableStateOf(false)
 
@@ -158,11 +158,12 @@ class PlaybackController(
         val prefLang = settingsManager.preferredAudioLanguage.let {
             if (it == "system") java.util.Locale.getDefault().language else it
         }
+        val paramsBuilder = player.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_VIDEO, isAudioOnlyMode)
         if (prefLang.isNotBlank()) {
-            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-                .setPreferredAudioLanguages(prefLang, "ru", "rus")
-                .build()
+            paramsBuilder.setPreferredAudioLanguages(prefLang, "ru", "rus")
         }
+        player.trackSelectionParameters = paramsBuilder.build()
         player.addAnalyticsListener(object : AnalyticsListener {
             override fun onRenderedFirstFrame(eventTime: AnalyticsListener.EventTime, output: Any, renderTimeMs: Long) {
                 Log.d("RupoopPlayer", "first frame rendered")
@@ -184,7 +185,7 @@ class PlaybackController(
                 scope.launch {
                     snackbarMessage.emit("Ошибка воспроизведения: видео недоступно или отсутствует подключение")
                 }
-                playerState = PlayerState.CLOSED
+                closePlayerOnError()
             }
             override fun onPlaybackStateChanged(state: Int) {
                 this@PlaybackController.isBuffering = state == Player.STATE_BUFFERING
@@ -212,8 +213,21 @@ class PlaybackController(
 
 
 
+    internal fun closePlayerOnError() {
+        videoLoadingJob?.cancel()
+        firstFrameTimeoutJob?.cancel()
+        waitingFirstFrame = false
+        exoPlayer.stop()
+        exoPlayer.clearMediaItems()
+        isPlaying = false
+        isBuffering = false
+        com.santiago43rus.rupoop.service.DownloadService.onPlaybackStateChanged(context, false)
+        playerState = PlayerState.CLOSED
+        syncPlaybackService()
+    }
+
     // ── Play video ──
-    fun playVideo(video: SearchResult, list: List<SearchResult>? = null, isPlaylist: Boolean = false, audioOnly: Boolean = false) {
+    fun playVideo(video: SearchResult, list: List<SearchResult>? = null, isPlaylist: Boolean = false, audioOnly: Boolean = isAudioOnlyMode) {
         setAudioOnlyMode(audioOnly)
         val isLocal = video.videoUrl.isNotEmpty() && !video.videoUrl.startsWith("http")
         if (isLocal) {
@@ -222,7 +236,7 @@ class PlaybackController(
                 scope.launch {
                     snackbarMessage.emit("Видео не найдено")
                 }
-                playerState = PlayerState.CLOSED
+                closePlayerOnError()
                 return
             }
             playLocalFile(video.videoUrl, video.title, list, isPlaylist)
@@ -378,7 +392,7 @@ class PlaybackController(
                         loadRelatedVideosFor(updatedVideo)
                     } else {
                         snackbarMessage.emit("Не удалось загрузить видео по ссылке")
-                        playerState = PlayerState.CLOSED
+                        closePlayerOnError()
                     }
                     return@launch
                 }
@@ -424,12 +438,12 @@ class PlaybackController(
                     loadRelatedVideosFor(video)
                 } else {
                     snackbarMessage.emit("Видео не найдено")
-                    playerState = PlayerState.CLOSED
+                    closePlayerOnError()
                 }
             } catch (e: Exception) {
                 Log.e("Rupoop", "Play error", e)
                 snackbarMessage.emit("Видео не найдено")
-                playerState = PlayerState.CLOSED
+                closePlayerOnError()
             }
         }
     }

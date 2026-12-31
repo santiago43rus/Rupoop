@@ -10,9 +10,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -35,10 +38,17 @@ import com.santiago43rus.rupoop.data.SearchStreamFilter
 import com.santiago43rus.rupoop.util.extractId
 import com.santiago43rus.rupoop.util.formatViewCount
 
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
 fun SearchOverlay(vm: AppViewModel) {
     val listState = rememberLazyGridState()
+    var showSortSheet by remember { mutableStateOf(false) }
+    var showFiltersSheet by remember { mutableStateOf(false) }
+
+    val activeFiltersCount = (if (vm.selectedSearchStreamFilter != SearchStreamFilter.ALL) 1 else 0) +
+            (if (vm.selectedSearchDurationFilter != SearchDurationFilter.ALL) 1 else 0)
+    val isCustomSort = vm.selectedSearchSortOption != SearchSortOption.RELEVANCE
 
     LaunchedEffect(
         vm.searchQuery,
@@ -87,45 +97,51 @@ fun SearchOverlay(vm: AppViewModel) {
                 }
             }
 
-            // Stream type, sort & duration filter chips
+            // YouTube-style compact Sort & Filters buttons
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 12.dp, vertical = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                SearchStreamFilter.entries.forEach { filter ->
-                    val isSelected = vm.selectedSearchStreamFilter == filter
-                    FilterChip(
-                        selected = isSelected,
-                        onClick = { vm.selectSearchStreamFilter(filter) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = if (filter == SearchStreamFilter.LIVE) Color(0xFFD32F2F) else MaterialTheme.colorScheme.primaryContainer,
-                            selectedLabelColor = if (filter == SearchStreamFilter.LIVE) Color.White else MaterialTheme.colorScheme.onPrimaryContainer
-                        ),
-                        label = { Text(filter.displayName, fontSize = 12.sp) }
-                    )
-                }
-                SearchSortOption.entries.forEach { option ->
-                    val isSelected = vm.selectedSearchSortOption == option
-                    FilterChip(
-                        selected = isSelected,
-                        onClick = { vm.selectSearchSortOption(option) },
-                        label = { Text(option.displayName, fontSize = 12.sp) }
-                    )
-                }
-                SearchDurationFilter.entries.forEach { filter ->
-                    if (filter != SearchDurationFilter.ALL || vm.selectedSearchDurationFilter != SearchDurationFilter.ALL) {
-                        val isSelected = vm.selectedSearchDurationFilter == filter
-                        FilterChip(
-                            selected = isSelected,
-                            onClick = { vm.selectSearchDurationFilter(filter) },
-                            label = { Text(filter.displayName, fontSize = 12.sp) }
+                FilterChip(
+                    selected = isCustomSort,
+                    onClick = { showSortSheet = true },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Sort,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    },
+                    label = {
+                        Text(
+                            text = if (isCustomSort) vm.selectedSearchSortOption.displayName else "Сортировка",
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                }
+                )
+                FilterChip(
+                    selected = activeFiltersCount > 0,
+                    onClick = { showFiltersSheet = true },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.Tune,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    },
+                    label = {
+                        Text(
+                            text = if (activeFiltersCount > 0) "Фильтры ($activeFiltersCount)" else "Фильтры",
+                            fontSize = 13.sp,
+                            maxLines = 1
+                        )
+                    }
+                )
             }
 
             if (vm.isSearching) {
@@ -205,6 +221,135 @@ fun SearchOverlay(vm: AppViewModel) {
                             onMoreClick = { action -> vm.handleVideoMoreAction(video, action) }
                         )
                     }
+                }
+            }
+        }
+    }
+
+    if (showSortSheet) {
+        ModalBottomSheet(onDismissRequest = { showSortSheet = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(bottom = 16.dp)
+            ) {
+                Text(
+                    text = "Сортировка",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)
+                )
+                SearchSortOption.entries.forEach { option ->
+                    val isSelected = vm.selectedSearchSortOption == option
+                    ListItem(
+                        headlineContent = {
+                            Text(
+                                text = option.displayName,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                            )
+                        },
+                        trailingContent = {
+                            if (isSelected) {
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        },
+                        modifier = Modifier.clickable {
+                            vm.selectSearchSortOption(option)
+                            showSortSheet = false
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    if (showFiltersSheet) {
+        ModalBottomSheet(onDismissRequest = { showFiltersSheet = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Фильтры поиска",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (activeFiltersCount > 0) {
+                        TextButton(onClick = {
+                            vm.selectSearchStreamFilter(SearchStreamFilter.ALL)
+                            vm.selectSearchDurationFilter(SearchDurationFilter.ALL)
+                        }) {
+                            Text("Сбросить фильтры")
+                        }
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Тип контента",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        SearchStreamFilter.entries.forEach { filter ->
+                            val isSelected = vm.selectedSearchStreamFilter == filter
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = { vm.selectSearchStreamFilter(filter) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = if (filter == SearchStreamFilter.LIVE) Color(0xFFD32F2F) else MaterialTheme.colorScheme.primaryContainer,
+                                    selectedLabelColor = if (filter == SearchStreamFilter.LIVE) Color.White else MaterialTheme.colorScheme.onPrimaryContainer
+                                ),
+                                label = { Text(filter.displayName) }
+                            )
+                        }
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Длительность",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        SearchDurationFilter.entries.forEach { filter ->
+                            val isSelected = vm.selectedSearchDurationFilter == filter
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = { vm.selectSearchDurationFilter(filter) },
+                                label = { Text(filter.displayName) }
+                            )
+                        }
+                    }
+                }
+
+                Button(
+                    onClick = { showFiltersSheet = false },
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+                ) {
+                    Text("Готово")
                 }
             }
         }

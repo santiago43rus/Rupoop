@@ -61,21 +61,30 @@ fun AppTopBar(
     val context = LocalContext.current
     var isListening by remember { mutableStateOf(false) }
 
-    // Speech recognizer setup
-    val speechRecognizer = remember { SpeechRecognizer.createSpeechRecognizer(context) }
-    DisposableEffect(Unit) {
-        onDispose { speechRecognizer.destroy() }
+    val isVoiceSearchAvailable = remember(context) {
+        runCatching { SpeechRecognizer.isRecognitionAvailable(context) }.getOrDefault(false)
+    }
+
+    // Speech recognizer setup (safe on GMS-free devices)
+    val speechRecognizer = remember(context, isVoiceSearchAvailable) {
+        if (isVoiceSearchAvailable) {
+            runCatching { SpeechRecognizer.createSpeechRecognizer(context) }.getOrNull()
+        } else null
+    }
+    DisposableEffect(speechRecognizer) {
+        onDispose { runCatching { speechRecognizer?.destroy() } }
     }
 
     LaunchedEffect(vm.isSearchExpanded) {
         if (!vm.isSearchExpanded && isListening) {
-            speechRecognizer.stopListening()
+            runCatching { speechRecognizer?.stopListening() }
             isListening = false
         }
     }
 
     fun startVoiceInput() {
-        if (!SpeechRecognizer.isRecognitionAvailable(context)) return
+        val recognizer = speechRecognizer ?: return
+        if (!isVoiceSearchAvailable) return
         isListening = true
         vm.isSearchExpanded = true
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
@@ -84,30 +93,35 @@ fun AppTopBar(
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
         }
-        speechRecognizer.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(params: Bundle?) {}
-            override fun onBeginningOfSpeech() {}
-            override fun onRmsChanged(rmsdB: Float) {}
-            override fun onBufferReceived(buffer: ByteArray?) {}
-            override fun onEndOfSpeech() { isListening = false }
-            override fun onError(error: Int) { isListening = false }
-            override fun onResults(results: Bundle?) {
-                isListening = false
-                val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                if (!matches.isNullOrEmpty()) {
-                    vm.searchQuery = matches[0]
-                    vm.performSearch(matches[0])
+        runCatching {
+            recognizer.setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) {}
+                override fun onBeginningOfSpeech() {}
+                override fun onRmsChanged(rmsdB: Float) {}
+                override fun onBufferReceived(buffer: ByteArray?) {}
+                override fun onEndOfSpeech() { isListening = false }
+                override fun onError(error: Int) { isListening = false }
+                override fun onResults(results: Bundle?) {
+                    isListening = false
+                    val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    if (!matches.isNullOrEmpty()) {
+                        vm.searchQuery = matches[0]
+                        vm.performSearch(matches[0])
+                    }
                 }
-            }
-            override fun onPartialResults(partialResults: Bundle?) {
-                val matches = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                if (!matches.isNullOrEmpty()) {
-                    vm.searchQuery = matches[0]
+                override fun onPartialResults(partialResults: Bundle?) {
+                    val matches = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    if (!matches.isNullOrEmpty()) {
+                        vm.searchQuery = matches[0]
+                    }
                 }
-            }
-            override fun onEvent(eventType: Int, params: Bundle?) {}
-        })
-        speechRecognizer.startListening(intent)
+                override fun onEvent(eventType: Int, params: Bundle?) {}
+            })
+            recognizer.startListening(intent)
+        }.onFailure {
+            isListening = false
+            vm.showSnackbar("Голосовой поиск недоступен на этом устройстве")
+        }
     }
 
     // Mic permission launcher
@@ -123,7 +137,7 @@ fun AppTopBar(
     }
 
     fun requestVoiceSearch() {
-        if (!SpeechRecognizer.isRecognitionAvailable(context)) {
+        if (!isVoiceSearchAvailable || speechRecognizer == null) {
             vm.showSnackbar("Голосовой поиск недоступен на этом устройстве")
             return
         }
@@ -228,15 +242,23 @@ fun AppTopBar(
                         IconButton(onClick = { vm.isSearchExpanded = true }, modifier = Modifier.size(36.dp)) {
                             Icon(Icons.Default.Search, null, modifier = Modifier.size(20.dp))
                         }
-                        IconButton(onClick = { requestVoiceSearch() }, modifier = Modifier.size(36.dp)) {
-                            Icon(
-                                imageVector = if (isListening) Icons.Default.GraphicEq else Icons.Default.Mic,
-                                contentDescription = "Голосовой поиск",
-                                tint = if (isListening) Color(0xFFE53935) else MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(20.dp)
-                            )
+                        if (isVoiceSearchAvailable) {
+                            IconButton(onClick = { requestVoiceSearch() }, modifier = Modifier.size(36.dp)) {
+                                Icon(
+                                    imageVector = if (isListening) Icons.Default.GraphicEq else Icons.Default.Mic,
+                                    contentDescription = "Голосовой поиск",
+                                    tint = if (isListening) Color(0xFFE53935) else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
-                        IconButton(onClick = { vm.isSettingsVisible = true }, modifier = Modifier.size(36.dp)) {
+                        IconButton(onClick = {
+                            if (vm.playerState == com.santiago43rus.rupoop.util.PlayerState.FULL) {
+                                vm.isFullscreenVideo = false
+                                vm.playerState = com.santiago43rus.rupoop.util.PlayerState.MINI
+                            }
+                            vm.isSettingsVisible = true
+                        }, modifier = Modifier.size(36.dp)) {
                             Icon(Icons.Default.Settings, null, modifier = Modifier.size(20.dp))
                         }
                         Box(contentAlignment = Alignment.Center) {
@@ -320,13 +342,15 @@ fun AppTopBar(
                                         Icon(Icons.Default.Close, "Очистить", tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f), modifier = Modifier.size(16.dp))
                                     }
                                 }
-                                IconButton(onClick = { requestVoiceSearch() }, modifier = Modifier.size(28.dp)) {
-                                    Icon(
-                                        imageVector = if (isListening) Icons.Default.GraphicEq else Icons.Default.Mic,
-                                        contentDescription = "Голосовой поиск",
-                                        tint = if (isListening) Color(0xFFE53935) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-                                        modifier = Modifier.size(18.dp)
-                                    )
+                                if (isVoiceSearchAvailable) {
+                                    IconButton(onClick = { requestVoiceSearch() }, modifier = Modifier.size(28.dp)) {
+                                        Icon(
+                                            imageVector = if (isListening) Icons.Default.GraphicEq else Icons.Default.Mic,
+                                            contentDescription = "Голосовой поиск",
+                                            tint = if (isListening) Color(0xFFE53935) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
                                 }
                             }
                         },

@@ -86,6 +86,14 @@ class SettingsManager(context: Context) {
         get() = prefs.getBoolean("pip_enabled", true)
         set(value) = prefs.edit { putBoolean("pip_enabled", value) }
 
+    var backgroundPlaybackEnabled: Boolean
+        get() = prefs.getBoolean("background_playback_enabled", false)
+        set(value) = prefs.edit { putBoolean("background_playback_enabled", value) }
+
+    var audioOnlyMode: Boolean
+        get() = prefs.getBoolean("audio_only_mode", false)
+        set(value) = prefs.edit { putBoolean("audio_only_mode", value) }
+
     var preferredAudioLanguage: String
         get() = prefs.getString("preferred_audio_language", "ru") ?: "ru"
         set(value) = prefs.edit { putString("preferred_audio_language", value) }

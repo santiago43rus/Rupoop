@@ -4,6 +4,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.History
@@ -39,12 +40,22 @@ fun SearchSuggestionsOverlay(
     var queryToDelete by remember { mutableStateOf<String?>(null) }
     val isUrl = UniversalVideoParser.isHttpUrl(searchQuery)
 
+    val suggestionsListState = rememberLazyListState()
+    val historyListState = rememberLazyListState()
+
     Surface(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .imePadding()
+            .navigationBarsPadding(),
         color = MaterialTheme.colorScheme.background
     ) {
         if (searchQuery.isNotEmpty()) {
-            LazyColumn(modifier = Modifier.fillMaxSize()) {
+            LazyColumn(
+                state = suggestionsListState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(vertical = 8.dp)
+            ) {
                 if (isUrl) {
                     item {
                         Row(
@@ -116,7 +127,11 @@ fun SearchSuggestionsOverlay(
                 }
             }
         } else if (searchHistory.isNotEmpty()) {
-            LazyColumn(modifier = Modifier.fillMaxSize()) {
+            LazyColumn(
+                state = historyListState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(vertical = 8.dp)
+            ) {
                 items(searchHistory) { query ->
                     val isHistoryUrl = UniversalVideoParser.isHttpUrl(query)
                     Row(

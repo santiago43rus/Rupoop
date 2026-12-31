@@ -12,12 +12,14 @@ import kotlinx.coroutines.launch
 
 fun PlaybackController.toggleBackgroundPlayback() {
     isBackgroundPlaybackEnabled = !isBackgroundPlaybackEnabled
+    settingsManager.backgroundPlaybackEnabled = isBackgroundPlaybackEnabled
     syncPlaybackService()
 }
 
 @OptIn(UnstableApi::class)
 fun PlaybackController.setAudioOnlyMode(enabled: Boolean) {
     isAudioOnlyMode = enabled
+    settingsManager.audioOnlyMode = enabled
     val params = exoPlayer.trackSelectionParameters.buildUpon()
         .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_VIDEO, enabled)
         .build()
@@ -34,7 +36,7 @@ fun PlaybackController.toggleAudioOnlyMode() {
 
 @OptIn(UnstableApi::class)
 internal fun PlaybackController.syncPlaybackService() {
-    val shouldRun = playerState != PlayerState.CLOSED
+    val shouldRun = playerState != PlayerState.CLOSED && isBackgroundPlaybackEnabled
     if (shouldRun) {
         try {
             val intent = Intent(context, com.santiago43rus.rupoop.service.PlaybackService::class.java)
