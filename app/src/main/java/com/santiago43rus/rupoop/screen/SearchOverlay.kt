@@ -21,7 +21,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -60,12 +59,7 @@ fun SearchOverlay(vm: AppViewModel) {
         listState.scrollToItem(0)
     }
 
-    val config = LocalConfiguration.current
-    val columns = when {
-        config.screenWidthDp >= 900 -> 3
-        config.screenWidthDp >= 600 -> 2
-        else -> 1
-    }
+    val columns = videoColumns()
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxSize()) {

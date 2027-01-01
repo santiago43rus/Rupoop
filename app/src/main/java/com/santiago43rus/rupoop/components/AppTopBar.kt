@@ -1,5 +1,6 @@
 package com.santiago43rus.rupoop.components
 
+import com.santiago43rus.rupoop.screen.LocalTabletLayout
 import android.Manifest
 import android.content.Context
 import android.content.Intent
@@ -166,7 +167,8 @@ fun AppTopBar(
         }
     }
 
-    val topVisible = vm.overlayOrder.lastOrNull {
+    val tablet = LocalTabletLayout.current != null
+    val topVisible = if (tablet && vm.isSettingsVisible) null else vm.overlayOrder.lastOrNull {
         (it == OverlayState.SEARCH && vm.isSearchVisible) ||
         (it == OverlayState.AUTHOR && vm.isAuthorVisible)
     }
@@ -176,7 +178,7 @@ fun AppTopBar(
             .fillMaxWidth()
             .statusBarsPadding()
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-            .height(56.dp),
+            .height(if (tablet) 68.dp else 56.dp),
         color = MaterialTheme.colorScheme.background,
         tonalElevation = 1.dp
     ) {
@@ -195,7 +197,7 @@ fun AppTopBar(
                     if (topVisible != null || vm.isSettingsVisible || vm.currentLibSub != LibrarySubScreen.NONE) {
                         IconButton(
                             onClick = { vm.handleBack() },
-                            modifier = Modifier.size(36.dp)
+                            modifier = Modifier.size(if (tablet) 48.dp else 36.dp)
                         ) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, null, modifier = Modifier.size(20.dp))
                         }
@@ -233,17 +235,33 @@ fun AppTopBar(
                     )
                 }
 
+                if (tablet && topVisible == null && vm.currentLibSub == LibrarySubScreen.NONE && !vm.isSettingsVisible) {
+                    Surface(
+                        onClick = { vm.isSearchExpanded = true },
+                        modifier = Modifier.weight(1.6f).padding(horizontal = 12.dp).height(48.dp),
+                        shape = RoundedCornerShape(24.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh
+                    ) {
+                        Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Search, null)
+                            Spacer(Modifier.width(10.dp))
+                            Text("Поиск видео", maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+
                 // Non-search actions
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (topVisible == null && vm.currentLibSub == LibrarySubScreen.NONE && !vm.isSettingsVisible) {
-                        IconButton(onClick = { vm.showOpenUrlDialog = true }, modifier = Modifier.size(36.dp)) {
+                        IconButton(onClick = { vm.showOpenUrlDialog = true }, modifier = Modifier.size(if (tablet) 48.dp else 36.dp)) {
                             Icon(Icons.Default.Link, "Открыть по ссылке", modifier = Modifier.size(20.dp))
                         }
-                        IconButton(onClick = { vm.isSearchExpanded = true }, modifier = Modifier.size(36.dp)) {
+                        if (!tablet) IconButton(onClick = { vm.isSearchExpanded = true }, modifier = Modifier.size(if (tablet) 48.dp else 36.dp)) {
                             Icon(Icons.Default.Search, null, modifier = Modifier.size(20.dp))
                         }
                         if (isVoiceSearchAvailable) {
-                            IconButton(onClick = { requestVoiceSearch() }, modifier = Modifier.size(36.dp)) {
+                            IconButton(onClick = { requestVoiceSearch() }, modifier = Modifier.size(if (tablet) 48.dp else 36.dp)) {
                                 Icon(
                                     imageVector = if (isListening) Icons.Default.GraphicEq else Icons.Default.Mic,
                                     contentDescription = "Голосовой поиск",
@@ -252,20 +270,20 @@ fun AppTopBar(
                                 )
                             }
                         }
-                        IconButton(onClick = {
+                        if (!tablet) IconButton(onClick = {
                             if (vm.playerState == com.santiago43rus.rupoop.util.PlayerState.FULL) {
                                 vm.isFullscreenVideo = false
                                 vm.playerState = com.santiago43rus.rupoop.util.PlayerState.MINI
                             }
                             vm.isSettingsVisible = true
-                        }, modifier = Modifier.size(36.dp)) {
+                        }, modifier = Modifier.size(if (tablet) 48.dp else 36.dp)) {
                             Icon(Icons.Default.Settings, null, modifier = Modifier.size(20.dp))
                         }
                         Box(contentAlignment = Alignment.Center) {
                             IconButton(onClick = {
                                 if (!vm.isAuthenticated && !vm.isAuthenticating) authLauncher.launch(vm.authManager.createAuthIntent())
                                 else if (vm.isAuthenticated) vm.isAccountMenuExpanded = true
-                            }, modifier = Modifier.size(36.dp)) {
+                            }, modifier = Modifier.size(if (tablet) 48.dp else 36.dp)) {
                                 if (vm.isAuthenticating) {
                                     CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                                 } else {
@@ -290,26 +308,27 @@ fun AppTopBar(
                             }
                         }
                     } else if (vm.isSettingsVisible && vm.isAuthenticated) {
-                        IconButton(onClick = { vm.logout() }, modifier = Modifier.size(36.dp)) {
+                        IconButton(onClick = { vm.logout() }, modifier = Modifier.size(if (tablet) 48.dp else 36.dp)) {
                             Icon(Icons.AutoMirrored.Filled.Logout, "Выйти", modifier = Modifier.size(20.dp))
                         }
                     }
                 }
             } else {
-                // Search mode: Full width search bar
+                // Keep the input and suggestions aligned on wide windows.
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = if (tablet) Modifier.weight(1f).wrapContentWidth().widthIn(max = 800.dp).fillMaxWidth()
+                               else Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (vm.isSearchExpanded) {
                         IconButton(onClick = { 
                             vm.isSearchExpanded = false
                             focusManager.clearFocus()
-                        }, modifier = Modifier.size(36.dp)) {
+                        }, modifier = Modifier.size(if (tablet) 48.dp else 36.dp)) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад", modifier = Modifier.size(20.dp))
                         }
                     } else if (topVisible == OverlayState.SEARCH) {
-                        IconButton(onClick = { vm.clearCurrentSearchStack() }, modifier = Modifier.size(36.dp)) {
+                        IconButton(onClick = { vm.clearCurrentSearchStack() }, modifier = Modifier.size(if (tablet) 48.dp else 36.dp)) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, null, modifier = Modifier.size(20.dp))
                         }
                     }

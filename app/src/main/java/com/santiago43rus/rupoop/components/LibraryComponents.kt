@@ -1,6 +1,7 @@
 package com.santiago43rus.rupoop.components
 
 import androidx.compose.foundation.background
+import com.santiago43rus.rupoop.screen.LocalTabletLayout
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -39,7 +40,10 @@ fun LibraryScreen(
     onActionClick: (String) -> Unit,
     listState: LazyListState = rememberLazyListState()
 ) {
-    LazyColumn(Modifier.fillMaxSize(), state = listState) {
+    val tablet = LocalTabletLayout.current != null
+    val listModifier = if (tablet) Modifier.fillMaxSize().wrapContentWidth().widthIn(max = 1080.dp)
+                       else Modifier
+    LazyColumn(listModifier.fillMaxSize(), state = listState) {
         item {
             Row(
                 Modifier.fillMaxWidth().padding(12.dp),
@@ -50,7 +54,7 @@ fun LibraryScreen(
                 Text("Все", color = Color.Red, modifier = Modifier.clickable { onActionClick("history") })
             }
             LazyRow(
-                Modifier.fillMaxWidth().height(160.dp),
+                Modifier.fillMaxWidth().height(if (tablet) 212.dp else 160.dp),
                 contentPadding = PaddingValues(horizontal = 12.dp)
             ) {
                 items(registry.watchHistory.take(10)) { item ->
@@ -76,8 +80,8 @@ fun LibraryScreen(
                         }
                     }
 
-                    Column(Modifier.width(160.dp).padding(end = 8.dp)) {
-                        Box(Modifier.fillMaxWidth().height(90.dp).clickable { onVideoClick(item) }) {
+                    Column(Modifier.width(if (tablet) 248.dp else 160.dp).padding(end = 8.dp)) {
+                        Box(Modifier.fillMaxWidth().height(if (tablet) 135.dp else 90.dp).clickable { onVideoClick(item) }) {
                             AsyncImage(
                                 model = item.thumbnailUrl ?: localThumbnailBitmap.value ?: item.videoUrl, contentDescription = null,
                                 modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp)),

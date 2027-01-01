@@ -28,6 +28,7 @@ import com.santiago43rus.rupoop.data.*
 import com.santiago43rus.rupoop.util.formatDuration
 import com.santiago43rus.rupoop.util.formatTimeAgo
 import com.santiago43rus.rupoop.util.formatViewCount
+import com.santiago43rus.rupoop.screen.LocalTabletLayout
 
 @Composable
 fun VideoCardItem(
@@ -40,6 +41,7 @@ fun VideoCardItem(
     isEditMode: Boolean = false,
     isEditOnlyMode: Boolean = false
 ) {
+    val tablet = LocalTabletLayout.current != null
     var showMenu by remember { mutableStateOf(false) }
 
     val localThumbnailBitmap = remember(video.videoUrl) {
@@ -72,7 +74,7 @@ fun VideoCardItem(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp)
+                .padding(horizontal = if (tablet) 6.dp else 12.dp)
         ) {
             AsyncImage(
                 model = video.thumbnailUrl ?: localThumbnailBitmap.value ?: video.videoUrl, contentDescription = null,
@@ -184,7 +186,7 @@ fun VideoCardItem(
         // Header: Author & Title
         Row(
             modifier = Modifier
-                .padding(top = 12.dp, start = 12.dp, end = 12.dp)
+                .padding(top = 12.dp, start = if (tablet) 6.dp else 12.dp, end = if (tablet) 6.dp else 12.dp)
                 .fillMaxWidth(),
             verticalAlignment = Alignment.Top
         ) {
@@ -227,7 +229,7 @@ fun VideoCardItem(
 
             Column(
                 modifier = Modifier
-                    .padding(horizontal = 12.dp)
+                    .padding(horizontal = if (tablet) 6.dp else 12.dp)
                     .weight(1f)
             ) {
                 var titleExpanded by remember(video.videoUrl) { mutableStateOf(false) }
@@ -276,15 +278,19 @@ fun VideoCardItem(
             Box {
                 IconButton(
                     onClick = { showMenu = true },
-                    modifier = Modifier.size(24.dp).align(Alignment.TopEnd)
+                    modifier = Modifier.size(if (tablet) 48.dp else 24.dp).align(Alignment.TopEnd)
                 ) {
                     Icon(
                         Icons.Default.MoreVert,
-                        null,
+                        if (tablet) "Действия с видео" else null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                DropdownMenu(
+                    expanded = showMenu,
+                    onDismissRequest = { showMenu = false },
+                    modifier = if (tablet) Modifier.widthIn(min = 224.dp, max = 320.dp) else Modifier
+                ) {
                     if (isEditOnlyMode) {
                         DropdownMenuItem(text = { Text("Удалить") }, onClick = { showMenu = false; onMoreClick("remove") }, leadingIcon = { Icon(Icons.Default.Delete, null) })
                     } else {
@@ -307,6 +313,7 @@ fun VideoCardItem(
 
 @Composable
 fun VideoCardShimmer() {
+    val tablet = LocalTabletLayout.current != null
     val transition = rememberInfiniteTransition(label = "shimmer")
     val alpha by transition.animateFloat(
         initialValue = 0.2f,
@@ -329,7 +336,7 @@ fun VideoCardShimmer() {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp)
+                .padding(horizontal = if (tablet) 6.dp else 12.dp)
         ) {
             Box(
                 modifier = Modifier
@@ -343,7 +350,7 @@ fun VideoCardShimmer() {
         // Title and Avatar Row
         Row(
             modifier = Modifier
-                .padding(top = 12.dp, start = 12.dp, end = 12.dp)
+                .padding(top = 12.dp, start = if (tablet) 6.dp else 12.dp, end = if (tablet) 6.dp else 12.dp)
                 .fillMaxWidth(),
             verticalAlignment = androidx.compose.ui.Alignment.Top
         ) {
@@ -357,7 +364,7 @@ fun VideoCardShimmer() {
 
             Column(
                 modifier = Modifier
-                    .padding(horizontal = 12.dp)
+                    .padding(horizontal = if (tablet) 6.dp else 12.dp)
                     .weight(1f)
             ) {
                 // Title line 1

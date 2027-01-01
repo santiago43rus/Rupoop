@@ -48,6 +48,22 @@ fun RutubeApp(
     onDeepLinkConsumed: () -> Unit
 ) {
     val config = LocalConfiguration.current
+    val tablet = TabletLayout.forWindow(config.smallestScreenWidthDp, config.screenWidthDp)
+    CompositionLocalProvider(LocalTabletLayout provides tablet) {
+        RutubeContent(vm, onThemeToggle, deepLinkVideoUrl, onDeepLinkConsumed)
+    }
+}
+
+@androidx.media3.common.util.UnstableApi
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun RutubeContent(
+    vm: AppViewModel,
+    onThemeToggle: (String) -> Unit,
+    deepLinkVideoUrl: String?,
+    onDeepLinkConsumed: () -> Unit
+) {
+    val config = LocalConfiguration.current
     val focusManager = LocalFocusManager.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -72,6 +88,8 @@ fun RutubeApp(
     
     val context = LocalContext.current
     val isTablet = config.smallestScreenWidthDp >= 600
+    val tablet = LocalTabletLayout.current
+    val liveState = if (tablet != null) androidx.compose.foundation.lazy.grid.rememberLazyGridState() else null
 
     var isAutoRotateEnabled by remember { mutableStateOf(isAutoRotationEnabled(context)) }
     DisposableEffect(context) {
@@ -265,7 +283,9 @@ fun RutubeApp(
         Scaffold(
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             bottomBar = {
-                RutubeBottomBar(
+                if (tablet != null) {
+                    Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
+                } else RutubeBottomBar(
                     currentNav = vm.currentNav,
                     onNavChange = { vm.currentNav = it },
                     isSettingsVisible = vm.isSettingsVisible,
@@ -289,9 +309,46 @@ fun RutubeApp(
             }
         ) { padding ->
             Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                if (tablet != null && !isActuallyFullscreen && sharedUiProgress > 0f) {
+                    TabletRail(
+                        current = vm.currentNav,
+                        settings = vm.isSettingsVisible,
+                        onSettings = {
+                            focusManager.clearFocus()
+                            vm.isSearchExpanded = false
+                            vm.isHiddenVideosVisible = false
+                            vm.isSettingsVisible = true
+                        },
+                        onSelect = { tab ->
+                            focusManager.clearFocus()
+                            val closingSettings = vm.isSettingsVisible
+                            vm.isHiddenVideosVisible = false
+                            vm.isSettingsVisible = false
+                            if (vm.currentNav != tab) {
+                                vm.currentNav = tab
+                            } else if (!closingSettings) {
+                                if (vm.isSearchExpanded || vm.isSearchVisible || vm.isAuthorVisible ||
+                                    vm.currentLibSub != LibrarySubScreen.NONE
+                                ) {
+                                    vm.clearCurrentSearchStack()
+                                    vm.isAuthorVisible = false
+                                    vm.currentLibSub = LibrarySubScreen.NONE
+                                } else scope.launch {
+                                    when (tab) {
+                                        NavItem.HOME -> homeListState.animateScrollToItem(0)
+                                        NavItem.LIVE -> liveState?.animateScrollToItem(0)
+                                        NavItem.SUBSCRIPTIONS -> subsListState.animateScrollToItem(0)
+                                        NavItem.LIBRARY -> libListState.animateScrollToItem(0)
+                                    }
+                                }
+                            }
+                        }
+                    )
+                }
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
+                        .then(if (tablet != null) Modifier.padding(start = TabletLayout.RAIL.dp) else Modifier)
                         .padding(bottom = if ((vm.playerState == PlayerState.FULL && isActuallyFullscreen) || vm.isSearchExpanded) 0.dp else padding.calculateBottomPadding())
                 ) {
                     if (!isActuallyFullscreen && !vm.isHiddenVideosVisible) {
@@ -320,6 +377,7 @@ fun RutubeApp(
                                 NavItem.LIVE -> {
                                     MainFeedScreen(
                                         videos = vm.liveVideos, userRegistry = vm.userRegistry,
+                                        listState = liveState ?: androidx.compose.foundation.lazy.grid.rememberLazyGridState(),
                                         isRefreshing = vm.isRefreshingLive, isLoadingMore = vm.isLiveLoadingMore,
                                         onRefresh = { vm.loadLiveStreams(false) }, onLoadMore = { vm.loadLiveStreams(true) },
                                         onVideoClick = { video, list -> vm.playVideo(video, list) },

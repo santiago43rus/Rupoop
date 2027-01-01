@@ -43,6 +43,10 @@ fun SearchSuggestionsOverlay(
     val suggestionsListState = rememberLazyListState()
     val historyListState = rememberLazyListState()
 
+    val listModifier = if (LocalTabletLayout.current != null) {
+        Modifier.fillMaxSize().wrapContentWidth().widthIn(max = 800.dp).fillMaxWidth()
+    } else Modifier.fillMaxSize()
+
     Surface(
         modifier = modifier
             .fillMaxSize()
@@ -53,7 +57,7 @@ fun SearchSuggestionsOverlay(
         if (searchQuery.isNotEmpty()) {
             LazyColumn(
                 state = suggestionsListState,
-                modifier = Modifier.fillMaxSize(),
+                modifier = listModifier,
                 contentPadding = PaddingValues(vertical = 8.dp)
             ) {
                 if (isUrl) {
@@ -129,7 +133,7 @@ fun SearchSuggestionsOverlay(
         } else if (searchHistory.isNotEmpty()) {
             LazyColumn(
                 state = historyListState,
-                modifier = Modifier.fillMaxSize(),
+                modifier = listModifier,
                 contentPadding = PaddingValues(vertical = 8.dp)
             ) {
                 items(searchHistory) { query ->

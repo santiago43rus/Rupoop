@@ -23,7 +23,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalConfiguration
+import com.santiago43rus.rupoop.screen.videoColumns
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -50,12 +50,7 @@ fun VideoListScreen(
             message = "В этом разделе пока нет добавленных видео"
         )
     } else {
-        val config = LocalConfiguration.current
-        val columns = when {
-            config.screenWidthDp >= 900 -> 3
-            config.screenWidthDp >= 600 -> 2
-            else -> 1
-        }
+        val columns = videoColumns()
 
         LazyVerticalGrid(
             columns = GridCells.Fixed(columns),
@@ -291,12 +286,7 @@ fun PlaylistDetailScreen(
                 }
             }
         } else {
-            val config = LocalConfiguration.current
-            val columns = when {
-                config.screenWidthDp >= 900 -> 3
-                config.screenWidthDp >= 600 -> 2
-                else -> 1
-            }
+            val columns = videoColumns()
 
             LazyVerticalGrid(
                 columns = GridCells.Fixed(columns),

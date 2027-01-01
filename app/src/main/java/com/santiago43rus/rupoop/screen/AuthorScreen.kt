@@ -22,7 +22,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -69,12 +68,7 @@ fun AuthorScreen(
     onSaveChannelPlaylist: (ChannelPlaylist) -> Unit = {},
     listState: LazyGridState = rememberLazyGridState()
 ) {
-    val config = LocalConfiguration.current
-    val columns = when {
-        config.screenWidthDp >= 900 -> 3
-        config.screenWidthDp >= 600 -> 2
-        else -> 1
-    }
+    val columns = videoColumns()
 
     var showUnsubDialog by remember { mutableStateOf(false) }
     var selectedTab by remember(author?.id, author?.name) { mutableIntStateOf(0) } // 0 = Видео, 1 = Плейлисты

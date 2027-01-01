@@ -1,5 +1,6 @@
 package com.santiago43rus.rupoop.components
 
+import com.santiago43rus.rupoop.screen.LocalTabletLayout
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -40,7 +41,8 @@ fun ContentSelectionDialog(
     AlertDialog(
         onDismissRequest = { },
         properties = DialogProperties(usePlatformDefaultWidth = false),
-        modifier = Modifier.width(if (isLandscape) 640.dp else 340.dp),
+        modifier = if (LocalTabletLayout.current != null) Modifier.widthIn(max = 560.dp).fillMaxWidth(0.9f)
+                   else Modifier.width(if (isLandscape) 640.dp else 340.dp),
         title = { Text("Что вам интересно?") },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
@@ -112,6 +114,7 @@ fun PlaylistSelectionDialog(
     val focusRequester = remember { FocusRequester() }
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = if (LocalTabletLayout.current != null) Modifier.width(520.dp) else Modifier,
         title = { Text(if (isCreating) "Новый плейлист" else "Добавить в плейлист") },
         text = {
             if (isCreating) {
@@ -339,6 +342,7 @@ fun OpenUrlDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = if (LocalTabletLayout.current != null) Modifier.width(520.dp) else Modifier,
         title = { Text("Открыть видео по ссылке") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {

@@ -4,7 +4,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
@@ -97,11 +96,8 @@ fun SettingsScreen(
     var clearDialogShowGist by remember { mutableStateOf(false) }
 
     val bottomContentPadding = if (vm.playerState == PlayerState.MINI) 136.dp else 16.dp
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().imePadding(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottomContentPadding)
-    ) {
-        item {
+    SettingsLayout(bottomContentPadding) {
+        section(SettingsGroup.APPEARANCE) {
             // ── Внешний вид ──
             Text("Внешний вид", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
             
@@ -182,8 +178,8 @@ fun SettingsScreen(
                 }
             }
             
-            HorizontalDivider(Modifier.padding(vertical = 12.dp))
-
+        }
+        section(SettingsGroup.PLAYER) {
             // ── Плеер ──
             Text("Плеер", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
             Spacer(Modifier.height(4.dp))
@@ -340,8 +336,8 @@ fun SettingsScreen(
                     )
                 }
             }
-            HorizontalDivider(Modifier.padding(vertical = 12.dp))
-
+        }
+        section(SettingsGroup.FEED) {
             // ── Уведомления ──
             Text("Уведомления", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
             Spacer(Modifier.height(4.dp))
@@ -411,8 +407,8 @@ fun SettingsScreen(
                     )
                 }
             }
-            HorizontalDivider(Modifier.padding(vertical = 12.dp))
-
+        }
+        section(SettingsGroup.DOWNLOADS) {
             // ── Загрузка ──
             Text("Загрузка", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
             Spacer(Modifier.height(4.dp))
@@ -522,8 +518,8 @@ fun SettingsScreen(
                     }
                 }
             }
-            HorizontalDivider(Modifier.padding(vertical = 12.dp))
-
+        }
+        section(SettingsGroup.HISTORY) {
             // ── Кэш и история ──
             CacheAndHistorySection(
                 context = context,
@@ -567,8 +563,8 @@ fun SettingsScreen(
                     modifier = Modifier.clickable { onShowHiddenVideos() }
                 )
             }
-            HorizontalDivider(Modifier.padding(vertical = 12.dp))
-
+        }
+        section(SettingsGroup.SYNC) {
             // ── GitHub Синхронизация ──
             Text("GitHub Синхронизация", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
             if (vm.isAuthenticated) {
@@ -693,8 +689,8 @@ fun SettingsScreen(
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent)
                 )
             }
-            HorizontalDivider(Modifier.padding(vertical = 12.dp))
-
+        }
+        section(SettingsGroup.TRANSFER) {
             // ── Перенос данных (без аккаунта) ──
             Text("Перенос данных (без аккаунта)", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
             Spacer(Modifier.height(4.dp))
@@ -759,8 +755,8 @@ fun SettingsScreen(
 
             // ── Синхронизация по Wi‑Fi ──
             LanSyncSection(vm)
-            HorizontalDivider(Modifier.padding(vertical = 12.dp))
-
+        }
+        section(SettingsGroup.ABOUT) {
             // ── Поддержать автора и О приложении ──
             SupportAndAboutSection(
                 uriHandler = uriHandler,

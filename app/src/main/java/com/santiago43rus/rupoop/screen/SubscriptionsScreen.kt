@@ -16,7 +16,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
@@ -42,12 +41,7 @@ fun SubscriptionsScreen(
     onMoreClick: (SearchResult, String) -> Unit,
     listState: LazyGridState = rememberLazyGridState()
 ) {
-    val config = LocalConfiguration.current
-    val columns = when {
-        config.screenWidthDp >= 900 -> 3
-        config.screenWidthDp >= 600 -> 2
-        else -> 1
-    }
+    val columns = videoColumns()
 
     PullToRefreshBox(
         isRefreshing = isRefreshing,

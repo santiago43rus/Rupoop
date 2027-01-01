@@ -93,6 +93,7 @@ fun RutubePlayerContainer(vm: AppViewModel, padding: PaddingValues) {
     val isTablet = config.smallestScreenWidthDp >= 600
     val isLandscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE
     val isWideScreen = isTablet && isLandscape
+    val tabletLayout = LocalTabletLayout.current
 
     LaunchedEffect(config.orientation, vm.playerState, isTablet) {
         if (isTablet) return@LaunchedEffect
@@ -107,7 +108,12 @@ fun RutubePlayerContainer(vm: AppViewModel, padding: PaddingValues) {
     val statusBarsTopPadding = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
     
     var isLargeMiniPlayer by remember { mutableStateOf(false) }
-    val miniWidthDp = if (isLandscape && !isTablet) 210.dp else if (isLargeMiniPlayer) 240.dp else 180.dp
+    val miniWidthDp = when {
+        tabletLayout != null -> if (isLargeMiniPlayer) 320.dp else 240.dp
+        isLandscape && !isTablet -> 210.dp
+        isLargeMiniPlayer -> 240.dp
+        else -> 180.dp
+    }
     val miniHeightDp = miniWidthDp * 9f / 16f
 
     val miniWidthPx = with(density) { miniWidthDp.toPx() }
@@ -131,7 +137,8 @@ fun RutubePlayerContainer(vm: AppViewModel, padding: PaddingValues) {
 
     val marginDp = 16.dp
     val marginPx = with(density) { marginDp.toPx() }
-    val minX = safeLeftPx + marginPx
+    val railPx = if (tabletLayout != null) with(density) { TabletLayout.RAIL.dp.toPx() } else 0f
+    val minX = safeLeftPx + marginPx + railPx
     val maxX = screenWidthPx - safeRightPx - miniWidthPx - marginPx
     val minY = safeTopPx + marginPx
     // Use the larger of the app's bottom bar and the system nav bar inset, plus a small fixed gap.
@@ -180,13 +187,14 @@ fun RutubePlayerContainer(vm: AppViewModel, padding: PaddingValues) {
     }
 
     val startWidth = if (isWideScreen) {
-        screenWidth * 0.6f
+        (screenWidth - safeLeft - safeRight) * 0.6f
     } else {
         screenWidth
     }
 
     val startHeight = if (isWideScreen) {
-        (screenWidth * 0.6f) * 9f / 16f
+        // Leave room for the title and actions even in shallow landscape windows.
+        (startWidth * 9f / 16f).coerceAtMost((screenHeight - safeTop - safeBottom - 140.dp).coerceAtLeast(160.dp))
     } else if (isLandscape) {
         screenHeight
     } else {
@@ -217,7 +225,9 @@ fun RutubePlayerContainer(vm: AppViewModel, padding: PaddingValues) {
         0.dp
     }
 
-    val currentX = with(density) { (realProgress * floatingX.value).toDp() }
+    val startX = if (isWideScreen && !isActuallyFullscreen) safeLeft else 0.dp
+    val currentX = if (isWideScreen) lerp(startX, with(density) { floatingX.value.toDp() }, realProgress)
+                   else with(density) { (realProgress * floatingX.value).toDp() }
 
     val targetY = if (realProgress > 0f) {
         val startYPx = with(density) { startY.toPx() }
@@ -435,6 +445,7 @@ fun RutubePlayerContainer(vm: AppViewModel, padding: PaddingValues) {
                                 isAudioOnly = vm.isAudioOnlyMode,
                                 onAudioOnlyToggle = { vm.toggleAudioOnlyMode() },
                                 showVideoDetails = false,
+                                useTwoColumns = (screenWidth - safeLeft - safeRight) * 0.4f >= 520.dp,
                                 isLoading = vm.isLoadingRelated
                             )
                         }
@@ -443,7 +454,7 @@ fun RutubePlayerContainer(vm: AppViewModel, padding: PaddingValues) {
                     Column(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
                         Spacer(modifier = Modifier.height(statusBarsTopPadding + screenWidth * 9f / 16f))
                         RelatedVideosList(
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = if (isTablet) Modifier.fillMaxSize().navigationBarsPadding() else Modifier.fillMaxSize(),
                             listState = relatedListState,
                             currentVideo = vm.currentVideo,
                             relatedVideos = vm.relatedVideos,
