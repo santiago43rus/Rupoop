@@ -166,10 +166,13 @@ object UniversalVideoParser {
                                 streamUrl = cleanHls,
                                 title = "Серия",
                                 authorName = "Lordfilm",
-                                headers = mapOf(
-                                    "User-Agent" to ua,
-                                    "Referer" to "$origin/",
-                                    "Origin" to origin
+                                headers = UnifiedWebVideoParser.sanitizePlaybackHeaders(
+                                    cleanHls,
+                                    mapOf(
+                                        "User-Agent" to ua,
+                                        "Referer" to "$origin/",
+                                        "Origin" to origin
+                                    )
                                 ),
                                 sourceName = "Lordfilm"
                             )

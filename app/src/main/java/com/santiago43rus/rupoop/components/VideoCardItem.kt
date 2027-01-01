@@ -245,7 +245,9 @@ fun VideoCardItem(
                     Text(
                         platformName,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                     )
                 } else {
                     val viewsText = if (video.hits != null && video.hits > 0) formatViewCount(video.hits) else ""
@@ -259,7 +261,7 @@ fun VideoCardItem(
                         maxLines = 1,
                         modifier = Modifier
                             .then(if (isChannelClickable) Modifier.clickable { onAuthorClick(authorToNavigate) } else Modifier)
-                            .basicMarquee(iterations = 1)
+                            .basicMarquee(iterations = Int.MAX_VALUE)
                     )
                     if (timeAgoText.isNotEmpty()) {
                         Text(
@@ -267,7 +269,7 @@ fun VideoCardItem(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                         )
                     }
                 }

@@ -158,7 +158,7 @@ fun VideoDetails(
                         fontWeight = FontWeight.Bold,
                         fontSize = 14.sp,
                         maxLines = 1,
-                        modifier = Modifier.basicMarquee(iterations = 1)
+                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                     )
                     Text(
                         text = if (isLordfilm) "Новинки кино и сериалов" else if (isRutube) "Rutube" else platformName,

@@ -28,66 +28,94 @@ data class DownloadItem(
     val error: String? = null,
     val timestamp: Long = System.currentTimeMillis(),
     val downloadedSegments: Int = 0,
-    val totalSegments: Int = 0
+    val totalSegments: Int = 0,
+    val sourceUrl: String? = null,
+    val headers: Map<String, String> = emptyMap(),
+    val quality: String = "1080"
 )
 
-class DownloadTracker(private val context: Context) {
+class DownloadTracker private constructor(private val context: Context) {
     private val json = RetrofitClient.json
     private val file = File(context.filesDir, "downloads.json")
-    
+    private val lock = Any()
+
     private val _downloads = MutableStateFlow<List<DownloadItem>>(loadLocal())
     val downloads: StateFlow<List<DownloadItem>> = _downloads.asStateFlow()
 
+    companion object {
+        @Volatile
+        private var instance: DownloadTracker? = null
+
+        fun getInstance(context: Context): DownloadTracker {
+            return instance ?: synchronized(this) {
+                instance ?: DownloadTracker(context.applicationContext).also { instance = it }
+            }
+        }
+    }
+
     fun addDownload(item: DownloadItem) {
-        val list = _downloads.value.toMutableList()
-        list.removeAll { it.videoId == item.videoId }
-        list.add(0, item)
-        update(list)
+        synchronized(lock) {
+            val list = _downloads.value.toMutableList()
+            list.removeAll { it.videoId == item.videoId }
+            list.add(0, item)
+            updateLocked(list)
+        }
     }
 
     fun updateProgress(videoId: String, progress: Int, downloaded: Int = 0, total: Int = 0) {
-        val list = _downloads.value.toMutableList()
-        val index = list.indexOfFirst { it.videoId == videoId }
-        if (index != -1) {
-            list[index] = list[index].copy(
-                progress = progress,
-                status = DownloadStatus.DOWNLOADING,
-                downloadedSegments = downloaded,
-                totalSegments = total
-            )
-            update(list)
+        synchronized(lock) {
+            val list = _downloads.value.toMutableList()
+            val index = list.indexOfFirst { it.videoId == videoId }
+            if (index != -1) {
+                val current = list[index]
+                if (current.status == DownloadStatus.CANCELLED || current.status == DownloadStatus.COMPLETED) {
+                    return
+                }
+                list[index] = current.copy(
+                    progress = progress,
+                    status = DownloadStatus.DOWNLOADING,
+                    downloadedSegments = downloaded,
+                    totalSegments = total
+                )
+                updateLocked(list)
+            }
         }
     }
 
     fun updateStatus(videoId: String, status: DownloadStatus, error: String? = null, filePath: String? = null) {
-        val list = _downloads.value.toMutableList()
-        val index = list.indexOfFirst { it.videoId == videoId }
-        if (index != -1) {
-            list[index] = list[index].copy(
-                status = status,
-                error = error,
-                filePath = filePath ?: list[index].filePath,
-                progress = if (status == DownloadStatus.COMPLETED) 100 else list[index].progress
-            )
-            update(list)
+        synchronized(lock) {
+            val list = _downloads.value.toMutableList()
+            val index = list.indexOfFirst { it.videoId == videoId }
+            if (index != -1) {
+                list[index] = list[index].copy(
+                    status = status,
+                    error = error,
+                    filePath = filePath ?: list[index].filePath,
+                    progress = if (status == DownloadStatus.COMPLETED) 100 else list[index].progress
+                )
+                updateLocked(list)
+            }
         }
     }
 
     fun removeDownload(videoId: String) {
-        val list = _downloads.value.toMutableList()
-        list.removeAll { it.videoId == videoId }
-        update(list)
+        synchronized(lock) {
+            val list = _downloads.value.toMutableList()
+            if (list.removeAll { it.videoId == videoId }) {
+                updateLocked(list)
+            }
+        }
     }
 
     fun deleteFile(filePath: String): Boolean {
-        val file = File(filePath)
-        if (!file.exists()) return true
+        val target = File(filePath)
+        if (!target.exists()) return true
 
         // Try to delete via MediaStore first
         val uri = MediaStore.Files.getContentUri("external")
         val selection = MediaStore.MediaColumns.DATA + "=?"
         val selectionArgs = arrayOf(filePath)
-        
+
         try {
             val rowsDeleted = context.contentResolver.delete(uri, selection, selectionArgs)
             if (rowsDeleted > 0) {
@@ -100,7 +128,7 @@ class DownloadTracker(private val context: Context) {
 
         // Fallback to direct File delete
         try {
-            if (file.delete()) {
+            if (target.delete()) {
                 Log.d("DownloadTracker", "Deleted file via File API: $filePath")
                 return true
             }
@@ -117,37 +145,45 @@ class DownloadTracker(private val context: Context) {
     fun indexSavedFiles() {
         val parsedItems = DownloadIndexer.indexSavedFiles(context)
         if (parsedItems.isEmpty()) return
-        
-        val currentList = _downloads.value.toMutableList()
-        var changed = false
-        
-        for (parsedItem in parsedItems) {
-            val existing = currentList.find { it.videoId == parsedItem.videoId }
-            if (existing == null) {
-                currentList.add(parsedItem)
-                changed = true
-            } else if (existing.filePath != parsedItem.filePath || existing.status != DownloadStatus.COMPLETED) {
-                val idx = currentList.indexOf(existing)
-                currentList[idx] = existing.copy(
-                    status = DownloadStatus.COMPLETED,
-                    progress = 100,
-                    filePath = parsedItem.filePath
-                )
-                changed = true
+
+        synchronized(lock) {
+            val currentList = _downloads.value.toMutableList()
+            var changed = false
+
+            for (parsedItem in parsedItems) {
+                val existing = currentList.find { it.videoId == parsedItem.videoId }
+                if (existing == null) {
+                    currentList.add(parsedItem)
+                    changed = true
+                } else if (existing.status != DownloadStatus.DOWNLOADING &&
+                    existing.status != DownloadStatus.PAUSED &&
+                    existing.status != DownloadStatus.PENDING &&
+                    (existing.filePath != parsedItem.filePath || existing.status != DownloadStatus.COMPLETED)
+                ) {
+                    val idx = currentList.indexOf(existing)
+                    currentList[idx] = existing.copy(
+                        status = DownloadStatus.COMPLETED,
+                        progress = 100,
+                        filePath = parsedItem.filePath
+                    )
+                    changed = true
+                }
             }
-        }
-        
-        if (changed) {
-            currentList.sortByDescending { it.timestamp }
-            update(currentList)
+
+            if (changed) {
+                currentList.sortByDescending { it.timestamp }
+                updateLocked(currentList)
+            }
         }
     }
 
     fun refresh() {
-        _downloads.value = loadLocal()
+        synchronized(lock) {
+            _downloads.value = loadLocal()
+        }
     }
 
-    private fun update(list: List<DownloadItem>) {
+    private fun updateLocked(list: List<DownloadItem>) {
         _downloads.value = list
         saveLocal(list)
     }
@@ -166,7 +202,12 @@ class DownloadTracker(private val context: Context) {
 
     private fun saveLocal(data: List<DownloadItem>) {
         try {
-            file.writeText(json.encodeToString(data))
+            val tmpFile = File(file.parentFile, "${file.name}.tmp")
+            tmpFile.writeText(json.encodeToString(data))
+            if (!tmpFile.renameTo(file)) {
+                file.writeText(json.encodeToString(data))
+                tmpFile.delete()
+            }
         } catch (e: Exception) {
             Log.e("DownloadTracker", "Save error", e)
         }
