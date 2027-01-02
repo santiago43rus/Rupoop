@@ -166,25 +166,27 @@ fun VideoDetails(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                val isSubbed = registry.subscriptions.any { it.name.equals(video?.author?.name, ignoreCase = true) }
-                
-                // Beautiful YouTube-style capsule Subscribe button
-                Button(
-                    onClick = { video?.author?.let { onToggleSub(it) } },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (isSubbed) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.onBackground,
-                        contentColor = if (isSubbed) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.background
-                    ),
-                    border = if (!isSubbed) androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline) else null,
-                    shape = RoundedCornerShape(50),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                    modifier = Modifier.height(32.dp)
-                ) {
-                    Text(
-                        text = if (isSubbed) "Вы подписаны" else "Подписаться",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+                if (!isLordfilm && !isOk) {
+                    val isSubbed = registry.subscriptions.any { it.name.equals(video?.author?.name, ignoreCase = true) }
+
+                    // Beautiful YouTube-style capsule Subscribe button
+                    Button(
+                        onClick = { video?.author?.let { onToggleSub(it) } },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (isSubbed) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.onBackground,
+                            contentColor = if (isSubbed) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.background
+                        ),
+                        border = if (!isSubbed) androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline) else null,
+                        shape = RoundedCornerShape(50),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                        modifier = Modifier.height(32.dp)
+                    ) {
+                        Text(
+                            text = if (isSubbed) "Вы подписаны" else "Подписаться",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
         }

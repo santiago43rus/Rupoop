@@ -14,7 +14,7 @@ val localProperties = Properties().apply {
 }
 
 base {
-    archivesName.set("Rupoop-v1.1.1")
+    archivesName.set("Rupoop-v1.2.0-beta")
 }
 
 android {
@@ -26,7 +26,7 @@ android {
         minSdk = 23
         targetSdk = 37
         versionCode = 11
-        versionName = "1.1.1"
+        versionName = "1.2.0-beta"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

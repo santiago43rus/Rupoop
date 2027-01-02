@@ -524,6 +524,7 @@ class DownloadTask(
         if (targetHeight != null) {
             variants.firstOrNull { it.first == targetHeight }?.let { return it.second }
             variants.filter { it.first in 1..targetHeight }.maxByOrNull { it.first }?.let { return it.second }
+            variants.filter { it.first > 0 }.minByOrNull { it.first }?.let { return it.second }
         }
         return variants.maxByOrNull { it.first }!!.second
     }

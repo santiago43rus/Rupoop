@@ -242,6 +242,12 @@ var AppViewModel.homeVideos: List<SearchResult>
 
 @get:UnstableApi
 @set:UnstableApi
+var AppViewModel.shortsVideos: List<SearchResult>
+    get() = contentFeedController.shortsVideos
+    set(value) { contentFeedController.shortsVideos = value }
+
+@get:UnstableApi
+@set:UnstableApi
 var AppViewModel.liveVideos: List<SearchResult>
     get() = contentFeedController.liveVideos
     set(value) { contentFeedController.liveVideos = value }
@@ -265,6 +271,35 @@ var AppViewModel.isHomeLoadingMore: Boolean
 var AppViewModel.isRefreshingHome: Boolean
     get() = contentFeedController.isRefreshingHome
     set(value) { contentFeedController.isRefreshingHome = value }
+
+var AppViewModel.isShortsLoadingMore: Boolean
+    get() = contentFeedController.isShortsLoadingMore
+    set(value) { contentFeedController.isShortsLoadingMore = value }
+
+var AppViewModel.isRefreshingShorts: Boolean
+    get() = contentFeedController.isRefreshingShorts
+    set(value) { contentFeedController.isRefreshingShorts = value }
+
+var AppViewModel.hasMoreShortsVideos: Boolean
+    get() = contentFeedController.hasMoreShortsVideos
+    set(value) { contentFeedController.hasMoreShortsVideos = value }
+
+var AppViewModel.isShortsPlayerOpen: Boolean
+    get() = contentFeedController.isShortsPlayerOpen
+    set(value) { contentFeedController.isShortsPlayerOpen = value }
+
+@get:UnstableApi
+@set:UnstableApi
+var AppViewModel.shortsPlayerQueue: List<SearchResult>
+    get() = contentFeedController.shortsPlayerQueue
+    set(value) { contentFeedController.shortsPlayerQueue = value }
+
+var AppViewModel.shortsPlayerInitialIndex: Int
+    get() = contentFeedController.shortsPlayerInitialIndex
+    set(value) { contentFeedController.shortsPlayerInitialIndex = value }
+
+val AppViewModel.isShortsPlayerLoadingMore: Boolean
+    get() = contentFeedController.isShortsPlayerLoadingMore
 
 var AppViewModel.isLiveLoadingMore: Boolean
     get() = contentFeedController.isLiveLoadingMore
@@ -337,6 +372,25 @@ fun AppViewModel.loadMoreChannelPlaylistVideos() = contentFeedController.loadCha
 
 @UnstableApi
 fun AppViewModel.loadHome(isLoadMore: Boolean) = contentFeedController.loadHome(isLoadMore)
+@UnstableApi
+fun AppViewModel.loadShorts(isLoadMore: Boolean) = contentFeedController.loadShorts(isLoadMore)
+@UnstableApi
+fun AppViewModel.openShortsPlayer(video: SearchResult, sourceList: List<SearchResult>? = null) {
+    // Останавливаем основной плеер, чтобы не было двойного звука
+    exoPlayer.pause()
+    isPlaying = false
+    if (playerState != PlayerState.CLOSED) {
+        playerState = PlayerState.CLOSED
+    }
+    contentFeedController.openShortsPlayer(video, sourceList)
+}
+@UnstableApi
+fun AppViewModel.loadMoreShortsForPlayer(currentVideoId: String? = null) =
+    contentFeedController.loadMoreShortsForPlayer(currentVideoId)
+@UnstableApi
+fun AppViewModel.removeShortFromPlayerQueue(videoUrl: String) =
+    contentFeedController.removeShortFromPlayerQueue(videoUrl)
+fun AppViewModel.closeShortsPlayer() = contentFeedController.closeShortsPlayer()
 @UnstableApi
 fun AppViewModel.loadLiveStreams(isLoadMore: Boolean) = contentFeedController.loadLiveStreams(isLoadMore)
 @UnstableApi

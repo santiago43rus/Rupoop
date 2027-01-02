@@ -4,13 +4,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.Subscriptions
 import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material.icons.filled.Whatshot
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.Sensors
 import androidx.compose.material.icons.outlined.Subscriptions
 import androidx.compose.material.icons.outlined.VideoLibrary
+import androidx.compose.material.icons.outlined.Whatshot
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -35,6 +35,7 @@ fun RutubeBottomBar(
     currentLibSub: LibrarySubScreen,
     onResetOverlays: () -> Unit,
     onScrollHome: () -> Unit,
+    onScrollShorts: () -> Unit = {},
     onScrollSubs: () -> Unit,
     onScrollLib: () -> Unit,
     progress: Float,
@@ -107,8 +108,8 @@ fun RutubeBottomBar(
                 }
             }
 
-            // Live Streams
-            val isLive = currentNav == NavItem.LIVE
+            // Shorts
+            val isShorts = currentNav == NavItem.SHORTS
             Box(
                 modifier = Modifier.weight(1f).fillMaxHeight(),
                 contentAlignment = Alignment.Center
@@ -119,14 +120,14 @@ fun RutubeBottomBar(
                         .height(44.dp)
                         .clip(androidx.compose.foundation.shape.CircleShape)
                         .clickable {
-                            if (currentNav == NavItem.LIVE) {
+                            if (currentNav == NavItem.SHORTS) {
                                 if (isSettingsVisible || isSearchExpanded || isSearchVisible || isAuthorVisible) {
                                     onResetOverlays()
                                 } else {
-                                    onScrollHome()
+                                    onScrollShorts()
                                 }
                             } else {
-                                onNavChange(NavItem.LIVE)
+                                onNavChange(NavItem.SHORTS)
                             }
                         }
                         .padding(2.dp),
@@ -134,15 +135,15 @@ fun RutubeBottomBar(
                     verticalArrangement = Arrangement.Center
                 ) {
                     Icon(
-                        imageVector = if (isLive) Icons.Filled.Sensors else Icons.Outlined.Sensors,
-                        contentDescription = "Live",
-                        tint = if (isLive) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f),
+                        imageVector = if (isShorts) Icons.Filled.Whatshot else Icons.Outlined.Whatshot,
+                        contentDescription = "Shorts",
+                        tint = if (isShorts) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f),
                         modifier = Modifier.size(20.dp)
                     )
                     Text(
-                        text = "Стримы",
+                        text = "Шортс",
                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                        color = if (isLive) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f),
+                        color = if (isShorts) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )

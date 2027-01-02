@@ -147,6 +147,7 @@ fun RutubeApp(
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { _ -> }
 
     val homeListState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
+    val shortsListState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
     val subsListState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
     val libListState = rememberLazyListState()
 
@@ -223,6 +224,7 @@ fun RutubeApp(
         }
     }
     LaunchedEffect(vm.currentNav) {
+        if (vm.currentNav == NavItem.SHORTS && vm.shortsVideos.isEmpty()) vm.loadShorts(false)
         if (vm.currentNav == NavItem.LIVE && vm.liveVideos.isEmpty()) vm.loadLiveStreams(false)
         if (vm.currentNav == NavItem.SUBSCRIPTIONS) vm.loadSubscriptions(false)
         if (vm.currentNav == NavItem.HOME && vm.homeVideos.isEmpty()) vm.loadHome(false)
@@ -281,6 +283,7 @@ fun RutubeApp(
                         if (vm.currentNav == NavItem.LIBRARY) vm.currentLibSub = LibrarySubScreen.NONE
                     },
                     onScrollHome = { scope.launch { homeListState.animateScrollToItem(0) } },
+                    onScrollShorts = { scope.launch { shortsListState.animateScrollToItem(0) } },
                     onScrollSubs = { scope.launch { subsListState.animateScrollToItem(0) } },
                     onScrollLib = { scope.launch { libListState.animateScrollToItem(0) } },
                     progress = sharedUiProgress,
@@ -315,6 +318,19 @@ fun RutubeApp(
                                         onAuthorClick = { vm.loadAuthorVideos(it, false) },
                                         onMoreClick = { video, action -> vm.handleVideoMoreAction(video, action) },
                                         listState = homeListState
+                                    )
+                                }
+                                NavItem.SHORTS -> {
+                                    ShortsFeedScreen(
+                                        videos = vm.shortsVideos,
+                                        isRefreshing = vm.isRefreshingShorts,
+                                        isLoadingMore = vm.isShortsLoadingMore,
+                                        onRefresh = { vm.loadShorts(false) },
+                                        onLoadMore = { vm.loadShorts(true) },
+                                        onVideoClick = { video, list -> vm.openShortsPlayer(video, list) },
+                                        onAuthorClick = { vm.loadAuthorVideos(it, false) },
+                                        onMoreClick = { video, action -> vm.handleVideoMoreAction(video, action) },
+                                        listState = shortsListState
                                     )
                                 }
                                 NavItem.LIVE -> {
@@ -371,10 +387,23 @@ fun RutubeApp(
             }
         }
 
+        if (vm.isShortsPlayerOpen) {
+            ShortsPlayerOverlay(
+                vm = vm,
+                onAuthorOpen = { author -> vm.loadAuthorVideos(author, false) }
+            )
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(bottom = if (isActuallyFullscreen) 24.dp else if (vm.playerState == PlayerState.FULL) 24.dp else if (vm.playerState == PlayerState.MINI) 134.dp else 74.dp)
+                .padding(
+                    bottom = if (vm.isShortsPlayerOpen) 16.dp
+                    else if (isActuallyFullscreen) 24.dp
+                    else if (vm.playerState == PlayerState.FULL) 24.dp
+                    else if (vm.playerState == PlayerState.MINI) 134.dp
+                    else 74.dp
+                )
                 .padding(horizontal = if (isActuallyFullscreen) 24.dp else 16.dp)
                 .then(if (!isActuallyFullscreen) Modifier.navigationBarsPadding() else Modifier),
             contentAlignment = if (isActuallyFullscreen) Alignment.BottomStart else Alignment.BottomCenter

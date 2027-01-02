@@ -293,6 +293,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         playVideo(video, null)
     }
 
+    fun requestDownload(video: SearchResult) {
+        if (settingsManager.askDownloadQuality) {
+            showDownloadDialog = video
+        } else {
+            startDownload(
+                video = video,
+                isAudio = false,
+                qualityOverride = settingsManager.downloadQuality.ifBlank { "1080" }
+            )
+        }
+    }
+
     fun startDownload(
         video: SearchResult,
         isAudio: Boolean = false,

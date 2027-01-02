@@ -39,16 +39,12 @@ fun TvVideoSettingsDialog(
     onExternalAudioTrackSelected: ((AudioTrackSource) -> Unit)? = null
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    var selectedTab by remember { mutableIntStateOf(0) } // 0: Качество, 1: Озвучка, 2: Скорость
+    var selectedTab by remember { mutableIntStateOf(0) } // 0: Качество, 1: Скорость
     val speedList = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
     val tabQualityFocusRequester = remember { FocusRequester() }
 
     LaunchedEffect(Unit) {
         tabQualityFocusRequester.requestFocus()
-    }
-
-    val exoAudioTracks = remember(exoPlayer, exoPlayer.currentTracks) {
-        extractExoAudioTracks(exoPlayer)
     }
 
     val availableQualities = remember(exoPlayer) {
@@ -155,19 +151,6 @@ fun TvVideoSettingsDialog(
                         ),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text("Озвучка", maxLines = 1)
-                    }
-
-                    Button(
-                        onClick = { selectedTab = 2 },
-                        colors = ButtonDefaults.colors(
-                            containerColor = if (selectedTab == 2) colorScheme.surfaceVariant else colorScheme.surface,
-                            contentColor = colorScheme.onSurface,
-                            focusedContainerColor = colorScheme.primary,
-                            focusedContentColor = colorScheme.onPrimary
-                        ),
-                        modifier = Modifier.weight(1f)
-                    ) {
                         Text("Скорость", maxLines = 1)
                     }
                 }
@@ -213,77 +196,6 @@ fun TvVideoSettingsDialog(
                                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
                                     )
                                 }
-                            }
-                        }
-                    }
-                    1 -> {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .focusRestorer(),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            if (exoAudioTracks.isNotEmpty()) {
-                                exoAudioTracks.forEach { track ->
-                                    Surface(
-                                        onClick = {
-                                            val override = TrackSelectionOverride(track.group.mediaTrackGroup, listOf(track.trackIndex))
-                                            exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
-                                                .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
-                                                .addOverride(override)
-                                                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
-                                                .build()
-                                            onDismiss()
-                                        },
-                                        shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(8.dp)),
-                                        colors = ClickableSurfaceDefaults.colors(
-                                            containerColor = if (track.isSelected) colorScheme.surfaceVariant else colorScheme.surface,
-                                            contentColor = colorScheme.onSurface,
-                                            focusedContainerColor = colorScheme.primary,
-                                            focusedContentColor = colorScheme.onPrimary
-                                        ),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Text(
-                                            text = track.label,
-                                            fontSize = 15.sp,
-                                            fontWeight = if (track.isSelected) FontWeight.Bold else FontWeight.Normal,
-                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-                                        )
-                                    }
-                                }
-                            } else if (externalAudioTracks.isNotEmpty()) {
-                                externalAudioTracks.forEach { track ->
-                                    val isSelected = track.id == selectedExternalAudioTrackId
-                                    Surface(
-                                        onClick = {
-                                            onExternalAudioTrackSelected?.invoke(track)
-                                            onDismiss()
-                                        },
-                                        shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(8.dp)),
-                                        colors = ClickableSurfaceDefaults.colors(
-                                            containerColor = if (isSelected) colorScheme.surfaceVariant else colorScheme.surface,
-                                            contentColor = colorScheme.onSurface,
-                                            focusedContainerColor = colorScheme.primary,
-                                            focusedContentColor = colorScheme.onPrimary
-                                        ),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Text(
-                                            text = track.name,
-                                            fontSize = 15.sp,
-                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-                                        )
-                                    }
-                                }
-                            } else {
-                                Text(
-                                    text = "Доступна только одна аудиодорожка",
-                                    color = colorScheme.onSurfaceVariant,
-                                    fontSize = 14.sp,
-                                    modifier = Modifier.padding(vertical = 12.dp)
-                                )
                             }
                         }
                     }

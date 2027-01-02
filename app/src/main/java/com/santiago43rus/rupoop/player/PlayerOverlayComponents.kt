@@ -395,14 +395,26 @@ fun AudioOrVideoPlayerView(
             AndroidView(
                 factory = { context ->
                     PlayerView(context).apply {
-                        player = exoPlayer
                         useController = false
+                        controllerAutoShow = false
+                        controllerHideOnTouch = false
+                        controllerShowTimeoutMs = 0
+                        setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
+                        setShutterBackgroundColor(android.graphics.Color.BLACK)
+                        hideController()
                         this.resizeMode = resizeMode
                         keepScreenOn = true
+                        player = exoPlayer
                     }
                 },
                 update = { view ->
+                    view.useController = false
+                    view.controllerAutoShow = false
+                    view.hideController()
                     view.resizeMode = resizeMode
+                    if (view.player != exoPlayer) {
+                        view.player = exoPlayer
+                    }
                 },
                 modifier = Modifier.fillMaxSize()
             )

@@ -32,6 +32,13 @@ data class VideoBalancer(val m3u8: String? = null)
 data class SearchResponse(val results: List<SearchResult> = emptyList())
 
 @Serializable
+data class RutubeShortsResponse(
+    @SerialName("batch_type") val batchType: Int? = null,
+    val next: String? = null,
+    val results: List<SearchResult> = emptyList()
+)
+
+@Serializable
 data class SearchResult(
     @SerialName("video_url") val videoUrl: String,
     val title: String,
@@ -188,6 +195,7 @@ data class AppSettings(
     val adultContentEnabled: Boolean = true,
     val kidsContentEnabled: Boolean = true,
     val downloadQuality: String = "1080",
+    val askDownloadQuality: Boolean = false,
     val syncFrequencyHours: Int = 24,
     val maxConcurrentDownloads: Int = 1,
     val enabledGenres: List<String> = listOf(

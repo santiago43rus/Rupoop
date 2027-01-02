@@ -362,4 +362,39 @@ class SearchEngineTest {
         assertEquals(4184, parsed?.viewsCount)
         assertEquals("VK", parsed?.sourceName)
     }
+
+    @Test
+    fun testVkVideoLiveSsrHtmlParsingIgnoresCategoryTitle() {
+        val ssrHtml = """
+            "data":{"blogUrls":["channel33576574"],"data":{"channel33576574":{"sl_639995":{"count":{"views":23148,"likes":0,"viewers":6122},"category":{"type":"game","title":"Counter-Strike 2","id":"cat1"},"previewUrl":"https://images.live.vkvideo.ru/image/prev1.jpg","title":"CS2 BLAST Premier Bounty Season 1","embedUrl":"https://live.vkvideo.ru/app/embed/channel33576574","isPublic":true,"isOnline":true,"blogUrl":"channel33576574","user":{"name":"BetBoom Esports","displayName":"BetBoom Esports","avatarUrl":"https://images.live.vkvideo.ru/user/33576574/avatar"}}}}}
+        """.trimIndent()
+        val streams = VkSearchEngine.parseVkVideoLiveHtml(ssrHtml, "")
+        assertEquals(1, streams.size)
+        val s = streams[0]
+        assertEquals("https://live.vkvideo.ru/channel33576574", s.videoUrl)
+        assertEquals("CS2 BLAST Premier Bounty Season 1", s.title)
+        assertEquals("BetBoom Esports", s.author?.name)
+        assertEquals("https://images.live.vkvideo.ru/image/prev1.jpg", s.thumbnailUrl)
+        assertEquals(6122, s.hits)
+        assertTrue(s.isActiveLiveStream)
+    }
+
+    @Test
+    fun testRutubeShortsParsingAndIdExtraction() {
+        assertEquals(
+            "eb2853e03c961fa64efa901e6ad36d3c",
+            com.santiago43rus.rupoop.parser.UniversalVideoParser.extractRutubeId(
+                "https://rutube.ru/shorts/eb2853e03c961fa64efa901e6ad36d3c/"
+            )
+        )
+        val sampleJson = """
+            {"batch_type":0,"next":"https://rutube.ru/pangolin/api/web/shorts/lenta/?is_next=true&page=2&limit=20","results":[{"id":"eb2853e03c961fa64efa901e6ad36d3c","hits":118775,"origin_type":"rshorts","publication_ts":"2026-10-25T16:01:13","title":"Тестовый шортс","thumbnail_url":"https://pic.rtbcdn.ru/video/test.jpg","author":{"id":81745206,"name":"Дион","avatar_url":"https://pic.rtbcdn.ru/user/ava.jpg"},"duration":38,"video_url":"https://rutube.ru/video/eb2853e03c961fa64efa901e6ad36d3c/"}]}
+        """.trimIndent()
+        val parsed = com.santiago43rus.rupoop.network.RetrofitClient.json.decodeFromString<com.santiago43rus.rupoop.data.RutubeShortsResponse>(sampleJson)
+        assertEquals(1, parsed.results.size)
+        assertNotNull(parsed.next)
+        assertEquals("Тестовый шортс", parsed.results[0].title)
+        assertEquals(38, parsed.results[0].duration)
+        assertEquals(118775, parsed.results[0].hits)
+    }
 }

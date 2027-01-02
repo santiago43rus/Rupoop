@@ -70,7 +70,7 @@ fun LibraryContent(vm: AppViewModel, listState: LazyListState) {
                             pendingDeleteAction = { fromGist -> vm.removeFromHistory(item.videoId, fromGist) }
                         }
                         "share" -> vm.shareVideo(video)
-                        "download" -> vm.showDownloadDialog = video
+                        "download" -> vm.requestDownload(video)
                         "later" -> vm.toggleWatchLater(video)
                         "playlist" -> vm.showPlaylistDialog = video
                     }
@@ -138,13 +138,13 @@ fun LibraryContent(vm: AppViewModel, listState: LazyListState) {
             deleteDialogMessage = "Вы уверены, что хотите удалить это видео из списка понравившихся?"
             deleteDialogShowGist = vm.isAuthenticated
             pendingDeleteAction = { fromGist -> vm.removeFromLiked(video, fromGist) }
-        }, { vm.showDownloadDialog = it })
+        }, { vm.requestDownload(it) })
         LibrarySubScreen.WATCH_LATER -> VideoListScreen(vm.userRegistry.watchLater, { v -> vm.playVideo(v, vm.userRegistry.watchLater, true) }, { vm.loadAuthorVideos(it, false) }, { vm.shareVideo(it) }, { video ->
             deleteDialogTitle = "Удалить из \"Смотреть позже\""
             deleteDialogMessage = "Вы уверены, что хотите удалить это видео из списка \"Смотреть позже\"?"
             deleteDialogShowGist = vm.isAuthenticated
             pendingDeleteAction = { fromGist -> vm.removeFromWatchLater(video, fromGist) }
-        }, { vm.showDownloadDialog = it })
+        }, { vm.requestDownload(it) })
         LibrarySubScreen.PLAYLISTS -> {
             var renamingPlaylist by remember { mutableStateOf<Playlist?>(null) }
 

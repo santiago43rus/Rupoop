@@ -158,7 +158,9 @@ fun LibraryScreen(
                                     if (!isLocal) {
                                         DropdownMenuItem(text = { Text("Смотреть позже") }, onClick = { showMenu = false; onMoreClick(item, "later") }, leadingIcon = { Icon(Icons.Default.Schedule, null) })
                                         DropdownMenuItem(text = { Text("В плейлист") }, onClick = { showMenu = false; onMoreClick(item, "playlist") }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.PlaylistAdd, null) })
-                                        DropdownMenuItem(text = { Text("Скачать") }, onClick = { showMenu = false; onMoreClick(item, "download") }, leadingIcon = { Icon(Icons.Default.Download, null) })
+                                        if (!isLordfilm) {
+                                            DropdownMenuItem(text = { Text("Скачать") }, onClick = { showMenu = false; onMoreClick(item, "download") }, leadingIcon = { Icon(Icons.Default.Download, null) })
+                                        }
                                         DropdownMenuItem(text = { Text("Поделиться") }, onClick = { showMenu = false; onMoreClick(item, "share") }, leadingIcon = { Icon(Icons.Default.Share, null) })
                                     }
                                 }

@@ -58,6 +58,9 @@ object UniversalVideoParser {
         if (clean.contains("/video/")) {
             return clean.substringAfter("/video/").substringBefore("/").substringBefore("?")
         }
+        if (clean.contains("/shorts/")) {
+            return clean.substringAfter("/shorts/").substringBefore("/").substringBefore("?")
+        }
         if (clean.contains("/play/embed/")) {
             return clean.substringAfter("/play/embed/").substringBefore("/").substringBefore("?")
         }

@@ -26,6 +26,10 @@ class SettingsManager(context: Context) {
         get() = prefs.getString("download_quality", "1080") ?: "1080"
         set(value) = prefs.edit { putString("download_quality", value) }
 
+    var askDownloadQuality: Boolean
+        get() = prefs.getBoolean("ask_download_quality", false)
+        set(value) = prefs.edit { putBoolean("ask_download_quality", value) }
+
     var showDownloadNotifications: Boolean
         get() = prefs.getBoolean("show_download_notifications", true)
         set(value) = prefs.edit { putBoolean("show_download_notifications", value) }
@@ -118,6 +122,7 @@ class SettingsManager(context: Context) {
         return AppSettings(
             theme = themeMode,
             downloadQuality = downloadQuality,
+            askDownloadQuality = askDownloadQuality,
             syncFrequencyHours = syncFrequencyHours,
             maxConcurrentDownloads = maxConcurrentDownloads,
             adultContentEnabled = adultContentEnabled,
@@ -137,6 +142,7 @@ class SettingsManager(context: Context) {
 
     fun applyAppSettings(appSettings: AppSettings) {
         downloadQuality = appSettings.downloadQuality
+        askDownloadQuality = appSettings.askDownloadQuality
         syncFrequencyHours = appSettings.syncFrequencyHours
         maxConcurrentDownloads = appSettings.maxConcurrentDownloads
         adultContentEnabled = appSettings.adultContentEnabled

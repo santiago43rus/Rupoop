@@ -202,11 +202,20 @@ fun TvPlayerScreen(
             factory = { ctx ->
                 PlayerView(ctx).apply {
                     useController = false
-                    player = exoPlayer
+                    controllerAutoShow = false
+                    controllerHideOnTouch = false
+                    controllerShowTimeoutMs = 0
+                    setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
+                    setShutterBackgroundColor(android.graphics.Color.BLACK)
+                    hideController()
                     keepScreenOn = true
+                    player = exoPlayer
                 }
             },
             update = { playerView ->
+                playerView.useController = false
+                playerView.controllerAutoShow = false
+                playerView.hideController()
                 if (playerView.player != exoPlayer) {
                     playerView.player = exoPlayer
                 }
