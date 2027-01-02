@@ -312,7 +312,7 @@ fun AppViewModel.handleVideoMoreAction(video: SearchResult, action: String) {
         "later" -> addToWatchLaterViaMenu(video)
         "playlist" -> showPlaylistDialog = video
         "share" -> shareVideo(video)
-        "download" -> showDownloadDialog = video
+        "download" -> requestDownload(video)
         "audio_only" -> {
             playVideo(video, audioOnly = true)
             showSnackbar("Воспроизведение только аудио")
@@ -348,6 +348,8 @@ fun AppViewModel.removeVideoFromUiLists(video: SearchResult) {
         itemId != videoId && !item.title.contains(title, ignoreCase = true)
     }
     homeVideos = homeVideos.filter(filterPredicate)
+    shortsVideos = shortsVideos.filter(filterPredicate)
+    liveVideos = liveVideos.filter(filterPredicate)
     searchResults = searchResults.filter(filterPredicate)
     subscriptionVideos = subscriptionVideos.filter(filterPredicate)
     authorVideos = authorVideos.filter(filterPredicate)

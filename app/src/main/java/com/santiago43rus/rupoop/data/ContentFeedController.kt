@@ -26,6 +26,7 @@ class ContentFeedController(
 
     // ── Feed states ──
     var homeVideos by mutableStateOf<List<SearchResult>>(emptyList())
+    var shortsVideos by mutableStateOf<List<SearchResult>>(emptyList())
     var liveVideos by mutableStateOf<List<SearchResult>>(emptyList())
     var subscriptionVideos by mutableStateOf<List<SearchResult>>(emptyList())
     var authorVideos by mutableStateOf<List<SearchResult>>(emptyList())
@@ -33,6 +34,21 @@ class ContentFeedController(
     // ── Pagination: Home ──
     var isHomeLoadingMore by mutableStateOf(false)
     var isRefreshingHome by mutableStateOf(false)
+
+    // ── Pagination: Shorts ──
+    var isShortsLoadingMore by mutableStateOf(false)
+    var isRefreshingShorts by mutableStateOf(false)
+    var shortsPage by mutableIntStateOf(1)
+    var hasMoreShortsVideos by mutableStateOf(true)
+
+    // ── Fullscreen vertical Shorts player state ──
+    var isShortsPlayerOpen by mutableStateOf(false)
+    var shortsPlayerQueue by mutableStateOf<List<SearchResult>>(emptyList())
+    var shortsPlayerInitialIndex by mutableIntStateOf(0)
+    var isShortsPlayerLoadingMore by mutableStateOf(false)
+    var hasMoreShortsPlayer by mutableStateOf(true)
+    private var shortsPlayerPage: Int = 1
+    private var shortsPlayerLoadJob: Job? = null
 
     // ── Pagination: Live ──
     var isLiveLoadingMore by mutableStateOf(false)
@@ -145,7 +161,7 @@ class ContentFeedController(
                 }
                 val vkDeferred = scope.async(Dispatchers.IO) {
                     try {
-                        VkSearchEngine.search("стрим live")
+                        VkSearchEngine.searchLiveStreams("")
                     } catch (_: Exception) {
                         emptyList<SearchResult>()
                     }
@@ -182,6 +198,164 @@ class ContentFeedController(
                 isLiveLoadingMore = false
             }
         }
+    }
+
+    // ── Load Rutube Shorts ──
+    fun loadShorts(isLoadMore: Boolean) {
+        if (isLoadMore && (!hasMoreShortsVideos || isShortsLoadingMore)) return
+        scope.launch {
+            if (isLoadMore) {
+                isShortsLoadingMore = true
+                shortsPage++
+            } else {
+                isRefreshingShorts = true
+                shortsPage = 1
+                hasMoreShortsVideos = true
+                shortsVideos = emptyList()
+            }
+
+            try {
+                val resp = withContext(Dispatchers.IO) {
+                    RetrofitClient.api.getShorts(
+                        page = shortsPage,
+                        limit = 20,
+                        isNext = if (shortsPage > 1) true else null
+                    )
+                }
+                val filtered = filterHiddenAndDisliked(resp.results)
+                hasMoreShortsVideos = !resp.next.isNullOrBlank() && resp.results.isNotEmpty()
+                if (filtered.isNotEmpty()) {
+                    shortsVideos = if (isLoadMore) {
+                        (shortsVideos + filtered).distinctBy { it.videoUrl }
+                    } else {
+                        filtered.distinctBy { it.videoUrl }
+                    }
+                } else if (isLoadMore && !hasMoreShortsVideos) {
+                    hasMoreShortsVideos = false
+                }
+            } catch (e: Exception) {
+                Log.e("Rupoop", "Error loading Rutube Shorts", e)
+                if (isLoadMore && shortsPage > 1) shortsPage--
+            } finally {
+                isRefreshingShorts = false
+                isShortsLoadingMore = false
+            }
+        }
+    }
+
+    // ── Fullscreen vertical Shorts player & Rutube native recommendations ──
+    fun openShortsPlayer(video: SearchResult, sourceList: List<SearchResult>? = null) {
+        shortsPlayerLoadJob?.cancel()
+        val initialList = if (!sourceList.isNullOrEmpty()) {
+            sourceList.distinctBy { it.videoUrl }
+        } else {
+            listOf(video)
+        }
+        val idx = initialList.indexOfFirst { it.videoUrl == video.videoUrl }
+        val finalList = if (idx >= 0) initialList else listOf(video) + initialList
+        val finalIdx = if (idx >= 0) idx else 0
+
+        shortsPlayerQueue = finalList
+        shortsPlayerInitialIndex = finalIdx
+        shortsPlayerPage = 1
+        hasMoreShortsPlayer = true
+        isShortsPlayerLoadingMore = false
+        isShortsPlayerOpen = true
+
+        // Подгружаем нативные рекомендации Rutube Shorts по выбранному ролику
+        val rutubeId = com.santiago43rus.rupoop.parser.UniversalVideoParser.extractRutubeId(video.videoUrl)
+            ?: com.santiago43rus.rupoop.util.extractId(video.videoUrl)
+        if (!rutubeId.isNullOrBlank()) {
+            shortsPlayerLoadJob = scope.launch {
+                isShortsPlayerLoadingMore = true
+                try {
+                    val resp = withContext(Dispatchers.IO) {
+                        RetrofitClient.api.getShortsByVideo(
+                            videoId = rutubeId,
+                            limit = 20,
+                            referer = "https://rutube.ru/shorts/$rutubeId/"
+                        )
+                    }
+                    val filtered = filterHiddenAndDisliked(resp.results)
+                    if (filtered.isNotEmpty()) {
+                        val existingUrls = shortsPlayerQueue.mapTo(HashSet()) { it.videoUrl }
+                        val toAppend = filtered.filter { existingUrls.add(it.videoUrl) }
+                        if (toAppend.isNotEmpty()) {
+                            shortsPlayerQueue = shortsPlayerQueue + toAppend
+                        }
+                    }
+                    shortsPlayerPage = 2
+                    hasMoreShortsPlayer = !resp.next.isNullOrBlank() || filtered.isNotEmpty()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w("Rupoop", "Error loading Rutube Shorts recommendations for $rutubeId", e)
+                } finally {
+                    isShortsPlayerLoadingMore = false
+                }
+            }
+        }
+    }
+
+    fun loadMoreShortsForPlayer(currentVideoId: String? = null) {
+        if (isShortsPlayerLoadingMore) return
+        shortsPlayerLoadJob = scope.launch {
+            isShortsPlayerLoadingMore = true
+            try {
+                val existingUrls = shortsPlayerQueue.mapTo(HashSet()) { it.videoUrl }
+                val collected = mutableListOf<SearchResult>()
+
+                if (hasMoreShortsPlayer) {
+                    val resp = withContext(Dispatchers.IO) {
+                        RetrofitClient.api.getShorts(
+                            page = shortsPlayerPage,
+                            limit = 20,
+                            isNext = shortsPlayerPage > 1
+                        )
+                    }
+                    val filtered = filterHiddenAndDisliked(resp.results)
+                    collected.addAll(filtered.filter { existingUrls.add(it.videoUrl) })
+                    shortsPlayerPage++
+                    hasMoreShortsPlayer = !resp.next.isNullOrBlank() && resp.results.isNotEmpty()
+                }
+
+                // Фолбэк: если общая лента выдала только дубликаты или закончилась — берём рекомендации по текущему ролику
+                if (collected.isEmpty() && !currentVideoId.isNullOrBlank()) {
+                    val recResp = withContext(Dispatchers.IO) {
+                        RetrofitClient.api.getShortsByVideo(
+                            videoId = currentVideoId,
+                            limit = 20,
+                            referer = "https://rutube.ru/shorts/$currentVideoId/"
+                        )
+                    }
+                    val filteredRecs = filterHiddenAndDisliked(recResp.results)
+                    collected.addAll(filteredRecs.filter { existingUrls.add(it.videoUrl) })
+                    if (collected.isNotEmpty()) {
+                        hasMoreShortsPlayer = true
+                    }
+                }
+
+                if (collected.isNotEmpty()) {
+                    shortsPlayerQueue = shortsPlayerQueue + collected
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("Rupoop", "Error loading more Shorts for player", e)
+            } finally {
+                isShortsPlayerLoadingMore = false
+            }
+        }
+    }
+
+    fun removeShortFromPlayerQueue(videoUrl: String) {
+        shortsPlayerQueue = shortsPlayerQueue.filterNot { it.videoUrl == videoUrl }
+    }
+
+    fun closeShortsPlayer() {
+        shortsPlayerLoadJob?.cancel()
+        shortsPlayerLoadJob = null
+        isShortsPlayerOpen = false
     }
 
     // ── Load subscriptions ──

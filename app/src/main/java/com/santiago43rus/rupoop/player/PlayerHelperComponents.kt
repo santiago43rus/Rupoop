@@ -116,20 +116,6 @@ fun SettingsDialog(
 ) {
     var showQuality by remember { mutableStateOf(false) }
     var showSpeed by remember { mutableStateOf(false) }
-    var showAudio by remember { mutableStateOf(false) }
-
-    val exoAudioTracks = remember(exoPlayer, exoPlayer.currentTracks) {
-        extractExoAudioTracks(exoPlayer)
-    }
-    val hasAudioOptions = exoAudioTracks.isNotEmpty() || externalAudioTracks.isNotEmpty()
-    val currentAudioLabel = remember(exoAudioTracks, externalAudioTracks, selectedExternalAudioTrackId) {
-        when {
-            exoAudioTracks.isNotEmpty() -> exoAudioTracks.firstOrNull { it.isSelected }?.label ?: "По умолчанию"
-            externalAudioTracks.isNotEmpty() -> externalAudioTracks.firstOrNull { it.id == selectedExternalAudioTrackId }?.name
-                ?: externalAudioTracks.first().name
-            else -> "По умолчанию"
-        }
-    }
 
     val formattedSpeed = if (displaySpeed == displaySpeed.toInt().toFloat()) {
         "${displaySpeed.toInt()}x"
@@ -142,13 +128,6 @@ fun SettingsDialog(
             Column(Modifier.padding(16.dp).fillMaxWidth()) {
                 Text("Настройки видео", style = MaterialTheme.typography.titleLarge)
                 ListItem(headlineContent = { Text("Качество") }, trailingContent = { Text(currentQuality) }, modifier = Modifier.clickable { showQuality = true })
-                if (hasAudioOptions) {
-                    ListItem(
-                        headlineContent = { Text("Аудиодорожка / Озвучка") },
-                        trailingContent = { Text(currentAudioLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        modifier = Modifier.clickable { showAudio = true }
-                    )
-                }
                 ListItem(headlineContent = { Text("Скорость") }, trailingContent = { Text(formattedSpeed) }, modifier = Modifier.clickable { showSpeed = true })
             }
         }
@@ -169,34 +148,6 @@ fun SettingsDialog(
             exoPlayer.trackSelectionParameters = params.build()
             onDismiss()
         }, { showQuality = false })
-    }
-    if (showAudio) {
-        if (exoAudioTracks.isNotEmpty()) {
-            val labels = exoAudioTracks.map { it.label }
-            val currentLabel = exoAudioTracks.firstOrNull { it.isSelected }?.label ?: labels.first()
-            OptionSelectionDialog("Аудиодорожка / Озвучка", labels, currentLabel, { chosenLabel ->
-                val target = exoAudioTracks.firstOrNull { it.label == chosenLabel }
-                if (target != null) {
-                    val override = TrackSelectionOverride(target.group.mediaTrackGroup, listOf(target.trackIndex))
-                    exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
-                        .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
-                        .addOverride(override)
-                        .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
-                        .build()
-                }
-                onDismiss()
-            }, { showAudio = false })
-        } else if (externalAudioTracks.isNotEmpty() && onExternalAudioTrackSelected != null) {
-            val labels = externalAudioTracks.map { it.name }
-            val currentLabel = externalAudioTracks.firstOrNull { it.id == selectedExternalAudioTrackId }?.name ?: labels.first()
-            OptionSelectionDialog("Аудиодорожка / Озвучка", labels, currentLabel, { chosenLabel ->
-                val target = externalAudioTracks.firstOrNull { it.name == chosenLabel }
-                if (target != null) {
-                    onExternalAudioTrackSelected(target)
-                }
-                onDismiss()
-            }, { showAudio = false })
-        }
     }
     if (showSpeed) {
         OptionSelectionDialog("Скорость", listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f), displaySpeed, { speed ->
@@ -254,7 +205,31 @@ fun MiniPlayer(video: SearchResult?, isPlaying: Boolean, exoPlayer: ExoPlayer, o
                     )
                 }
             } else {
-                AndroidView(factory = { context -> PlayerView(context).apply { player = exoPlayer; useController = false; resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM; keepScreenOn = true } }, modifier = Modifier.fillMaxSize())
+                AndroidView(
+                    factory = { context ->
+                        PlayerView(context).apply {
+                            useController = false
+                            controllerAutoShow = false
+                            controllerHideOnTouch = false
+                            controllerShowTimeoutMs = 0
+                            setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
+                            setShutterBackgroundColor(android.graphics.Color.BLACK)
+                            hideController()
+                            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                            keepScreenOn = true
+                            player = exoPlayer
+                        }
+                    },
+                    update = { view ->
+                        view.useController = false
+                        view.controllerAutoShow = false
+                        view.hideController()
+                        if (view.player != exoPlayer) {
+                            view.player = exoPlayer
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
             }
         }
         Column(Modifier.weight(1f).padding(start = 12.dp)) {

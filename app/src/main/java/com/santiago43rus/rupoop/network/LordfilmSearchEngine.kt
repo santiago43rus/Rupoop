@@ -27,10 +27,9 @@ object LordfilmSearchEngine {
     private const val GRACE_WINDOW_SPARSE_MS = 900L
 
     private val SEARCH_MIRRORS = listOf(
-        "https://lordfilm.org/index.php?do=search",
-        "https://lordserials.online/index.php?do=search",
         "https://lordserials.bz/index.php?do=search",
         "https://lordserials.fan/index.php?do=search",
+        "https://lordfilm.org/index.php?do=search",
         "https://lordserial.show/index.php?do=search",
         "https://lordfilm.top/index.php?do=search"
     )
@@ -42,11 +41,9 @@ object LordfilmSearchEngine {
     private val FAST_SEARCH_HOST = "https://lordfilm.top"
 
     private val NOVINKI_URLS = listOf(
-        "https://lordfilm.org/" to "https://lordfilm.org",
-        "https://lordserials.online/" to "https://lordserials.online",
         "https://lordserials.bz/" to "https://lordserials.bz",
         "https://lordserials.fan/" to "https://lordserials.fan",
-        "https://lordserial.show/home/" to "https://lordserial.show",
+        "https://lordfilm.org/" to "https://lordfilm.org",
         "https://lordfilm.info/" to "https://lordfilm.info",
         "https://lordfilm.top/films/" to "https://lordfilm.top"
     )
@@ -425,6 +422,51 @@ object LordfilmSearchEngine {
         return parseCardsFromHtml(response.body, hostDomain)
     }
 
+    internal fun isAdProneMirror(url: String): Boolean {
+        val lower = url.lowercase()
+        return lower.contains("lordfilm.top")
+    }
+
+    internal fun mirrorPreferenceScore(url: String): Int {
+        val lower = url.lowercase()
+        return when {
+            lower.contains("lordserials.bz") || lower.contains("lordserials.fan") -> 6
+            lower.contains("lordfilm.org") -> 5
+            lower.contains("lordfilm.info") -> 2
+            lower.contains("lordfilm.top") -> 0
+            else -> 3
+        }
+    }
+
+    /**
+     * Finds alternative Lordfilm mirror URLs for the same title on mirrors that provide
+     * clean non-Collaps players (CdnVideoHub / ShizaHD / Balancer-API).
+     */
+    suspend fun findCleanAlternativeUrls(title: String, excludeUrl: String): List<String> = withContext(Dispatchers.IO) {
+        val cleaned = cleanSearchQuery(title)
+            .replace(Regex("""\([^)]*\)"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+        if (cleaned.length < 2) return@withContext emptyList()
+
+        val excludeNorm = excludeUrl.substringBefore("?").trimEnd('/').lowercase()
+        val results = search(cleaned)
+        val qLower = cleaned.lowercase()
+        val qTokens = qLower.split(WHITESPACE_REGEX).filter { it.length >= 2 }
+
+        results
+            .filter { item ->
+                val itemNorm = item.videoUrl.substringBefore("?").trimEnd('/').lowercase()
+                if (itemNorm == excludeNorm || isAdProneMirror(item.videoUrl)) return@filter false
+                val tLower = item.title.lowercase()
+                tLower.contains(qLower) || (qTokens.isNotEmpty() && qTokens.all { tLower.contains(it) })
+            }
+            .sortedByDescending { mirrorPreferenceScore(it.videoUrl) }
+            .map { it.videoUrl }
+            .distinct()
+            .take(3)
+    }
+
     internal fun interleaveAndRankResults(lists: List<List<SearchResult>>, query: String): List<SearchResult> {
         val interleaved = interleaveDistinct(lists)
         if (interleaved.size <= 1) return interleaved
@@ -448,6 +490,7 @@ object LordfilmSearchEngine {
             }
             score += matched * 10
             if (matched == tokenCount) score += 20
+            score += mirrorPreferenceScore(item.videoUrl)
             score
         }
     }

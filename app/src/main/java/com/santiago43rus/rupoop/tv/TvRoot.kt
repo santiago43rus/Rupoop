@@ -13,6 +13,7 @@ import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Subscriptions
+import androidx.compose.material.icons.filled.Whatshot
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.*
@@ -35,6 +36,7 @@ import com.santiago43rus.rupoop.tv.player.TvPlayerScreen
 import com.santiago43rus.rupoop.tv.search.TvSearchScreen
 import com.santiago43rus.rupoop.tv.settings.TvLoginScreen
 import com.santiago43rus.rupoop.tv.settings.TvSettingsScreen
+import com.santiago43rus.rupoop.tv.shorts.TvShortsScreen
 import com.santiago43rus.rupoop.tv.subscriptions.TvAuthorScreen
 import com.santiago43rus.rupoop.tv.subscriptions.TvSubscriptionsScreen
 import com.santiago43rus.rupoop.tv.theme.RupoopTvTheme
@@ -42,6 +44,7 @@ import com.santiago43rus.rupoop.util.PlayerState
 
 enum class TvNavSection(val title: String, val icon: ImageVector) {
     HOME("Главная", Icons.Default.Home),
+    SHORTS("Шортс", Icons.Default.Whatshot),
     LIVE("Стримы", Icons.Default.LiveTv),
     SUBSCRIPTIONS("Подписки", Icons.Default.Subscriptions),
     SEARCH("Поиск", Icons.Default.Search),
@@ -217,6 +220,7 @@ fun TvRoot(
                 // Основной интерфейс разделов с рейлом
                 LaunchedEffect(Unit) {
                     if (vm.homeVideos.isEmpty()) vm.loadHome(false)
+                    if (vm.shortsVideos.isEmpty()) vm.loadShorts(false)
                     if (vm.liveVideos.isEmpty()) vm.loadLiveStreams(false)
                     if (vm.subscriptionVideos.isEmpty() && vm.userRegistry.subscriptions.isNotEmpty()) {
                         vm.loadSubscriptions(false)
@@ -292,6 +296,19 @@ fun TvRoot(
                                             activeMenuVideo = video
                                         },
                                         onLoadMoreHome = { vm.loadHome(true) }
+                                    )
+                                }
+                                TvNavSection.SHORTS -> {
+                                    TvShortsScreen(
+                                        shortsVideos = vm.shortsVideos,
+                                        isLoadingMore = vm.isShortsLoadingMore,
+                                        onVideoSelected = { video, list ->
+                                            vm.openShortsPlayer(video, list)
+                                        },
+                                        onVideoMenuClick = { video ->
+                                            activeMenuVideo = video
+                                        },
+                                        onLoadMore = { vm.loadShorts(true) }
                                     )
                                 }
                                 TvNavSection.LIVE -> {
@@ -446,6 +463,17 @@ fun TvRoot(
                         }
                     },
                     onDismiss = { activeMenuVideo = null }
+                )
+            }
+
+            // Полноэкранный вертикальный свайп-плеер Shorts поверх контента
+            if (vm.isShortsPlayerOpen) {
+                com.santiago43rus.rupoop.screen.ShortsPlayerOverlay(
+                    vm = vm,
+                    onAuthorOpen = { author ->
+                        viewingAuthor = author
+                        vm.loadAuthorVideos(author, false)
+                    }
                 )
             }
 

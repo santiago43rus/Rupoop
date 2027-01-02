@@ -304,6 +304,76 @@ class UniversalVideoParserTest {
     }
 
     @Test
+    fun testShizaHdNestedSaltDecoding() {
+        val raw = "#2aHR0cHM6Ly9iZC5za/shiza/S2N4UlN0Gl6YWhkLnByby9hcGkvc/shiza/SUlOOEZBGx/sh/shiza/dWFKSVJsiza/YWY1UEZRheS8yM2Y0ODlhMWJlN2VjYTAzL3NyYy5tcDQ/aXRlbT0zNjk1MjAma2V5PTUzZDQ2ODIyOTI3YWM1MDE2YzFkODM5NCZ0PWF6aDJHUVNYZ/shiza/SVdkbjdxWpzeW5UeWc1MjR3dTdwaw=="
+        val decoded = UnifiedWebVideoParser.decodePlayerJsEncodedFile(raw, "https://bd.shizahd.pro/iframe/23f489a1be7eca03")
+        assertEquals(
+            "https://bd.shizahd.pro/api/play/23f489a1be7eca03/src.mp4?item=369520&key=53d46822927ac5016c1d8394&t=azh2GQSXejsynTyg524wu7pk",
+            decoded
+        )
+    }
+
+    @Test
+    fun testPrioritizeAndSanitizeHeadersAvoidsCollapsAdsAndOkCdn400() {
+        val ordered = UnifiedWebVideoParser.prioritizePlayerUrls(
+            listOf(
+                "https://api.nextembed.ws/embed/movie/60888",
+                "https://api.datavex.ws/embed/movie/60888?host=lordfilm.org",
+                "https://kurolesya.link/balancer-api/iframe?movie_id=2229",
+                "https://bd.shizahd.pro/iframe/23f489a1be7eca03"
+            )
+        )
+        assertEquals("https://bd.shizahd.pro/iframe/23f489a1be7eca03", ordered[0])
+        assertEquals("https://kurolesya.link/balancer-api/iframe?movie_id=2229", ordered[1])
+        assertTrue(ordered[2].contains("nextembed") || ordered[2].contains("datavex"))
+
+        val dirtyHeaders = mapOf(
+            "User-Agent" to "TestUA",
+            "Referer" to "https://lordserials.fan/",
+            "Origin" to "https://lordserials.fan"
+        )
+        val okCdnHeaders = UnifiedWebVideoParser.sanitizePlaybackHeaders(
+            "https://ok1-8.vkuser.net/video.m3u8?cmd=videoPlayerCdn",
+            dirtyHeaders
+        )
+        assertEquals(mapOf("User-Agent" to "TestUA"), okCdnHeaders)
+        assertEquals(
+            mapOf("User-Agent" to "TestUA"),
+            UnifiedWebVideoParser.sanitizePlaybackHeaders(
+                "https://bd.shizahd.pro/api/play/abc/src.mp4?item=1",
+                dirtyHeaders
+            )
+        )
+        assertEquals(
+            dirtyHeaders,
+            UnifiedWebVideoParser.sanitizePlaybackHeaders(
+                "https://kurolesya.link/content-router/r/123/video.m3u8",
+                dirtyHeaders
+            )
+        )
+    }
+
+    @Test
+    fun testCollapsAdProneDetection() {
+        val collaps = com.santiago43rus.rupoop.parser.ParsedVideo(
+            videoUrl = "https://lordfilm.top/184.html",
+            streamUrl = "https://cdnr.interkh.com/master.m3u8",
+            title = "Король Талсы",
+            sourceName = "Collaps"
+        )
+        val cvh = com.santiago43rus.rupoop.parser.ParsedVideo(
+            videoUrl = "https://lordserials.bz/6315.html",
+            streamUrl = "https://ok1-21.vkuser.net/video.m3u8",
+            title = "Король Талсы",
+            sourceName = "CdnVideoHub"
+        )
+        assertTrue(UnifiedWebVideoParser.isCollapsAdProne(collaps))
+        assertFalse(UnifiedWebVideoParser.isCollapsAdProne(cvh))
+        assertEquals("Король Талсы", UnifiedWebVideoParser.cleanTitle("Король Талсы смотреть на ЛордФильм"))
+        assertEquals("Интерстеллар (2014)", UnifiedWebVideoParser.cleanTitle("Интерстеллар (2014) смотреть онлайн"))
+    }
+
+    @Test
     fun testAgeRestrictionDetection() {
         val ageHtml = """{"error":"adult_content","message":"Видео для взрослых 18+","is_adult":true}"""
         assertTrue(VkVideoParser.isAgeRestrictedPayload(ageHtml))

@@ -11,24 +11,24 @@ import androidx.core.app.NotificationCompat
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
-// New notification system: each upload gets a unique numeric notification id mapped from the upload's unique string id (VIDEO_ID)
-// Actions: PAUSE / RESUME / CANCEL. Old system removed.
-
+// Step by 10 so per-upload PendingIntent request codes (notifId + 1..9) never collide.
 internal val notifIdCounter = AtomicInteger(1000)
 internal val uploadToNotifId = ConcurrentHashMap<String, Int>()
+private const val COMPLETE_NOTIF_OFFSET = 100_000
 
 internal fun getOrCreateNotifId(uploadId: String): Int {
     uploadToNotifId[uploadId]?.let { return it }
-    val created = notifIdCounter.getAndIncrement()
+    val created = notifIdCounter.getAndAdd(10)
     return uploadToNotifId.putIfAbsent(uploadId, created) ?: created
 }
 
-// Generation counter per upload. Bumped on every explicit state change (pause/resume/cancel).
+internal fun getCompleteNotifId(uploadId: String): Int =
+    getOrCreateNotifId(uploadId) + COMPLETE_NOTIF_OFFSET
+
+// Generation counter per upload. Bumped on every explicit state change (pause/resume/cancel/complete/error).
 // A background progress update from DownloadTask's coroutine is tagged with the generation
-// it started with; if that generation is stale by the time it's about to be posted (because
-// the user paused/cancelled/resumed in the meantime), it's dropped instead of clobbering the
-// more recent state. This is what used to cause the notification to silently revert back to
-// "Downloading" right after tapping Pause, making it look like the tap had no effect.
+// it started with; if that generation is stale by the time it's about to be posted, it's dropped
+// instead of clobbering the more recent state.
 internal val uploadGeneration = ConcurrentHashMap<String, AtomicInteger>()
 
 private fun getOrCreateGeneration(uploadId: String): AtomicInteger {
@@ -42,17 +42,6 @@ internal fun bumpGeneration(uploadId: String): Int =
 
 internal fun currentGeneration(uploadId: String): Int =
     getOrCreateGeneration(uploadId).get()
-
-internal fun DownloadService.getServiceNotification(): Notification {
-    return NotificationCompat.Builder(this, CHANNEL_SILENT_ID)
-        .setSmallIcon(android.R.drawable.stat_sys_download)
-        .setContentTitle("Служба загрузок Rupoop")
-        .setContentText("Выполняются фоновые задачи загрузки...")
-        .setPriority(NotificationCompat.PRIORITY_MIN)
-        .setOngoing(true)
-        .setSilent(true)
-        .build()
-}
 
 internal fun DownloadService.createNotificationChannel() {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -84,12 +73,16 @@ internal fun DownloadService.createNotification(
 ): Notification {
     val notifId = getOrCreateNotifId(uploadId)
 
-    // Intents use the existing "VIDEO_ID" extra for compatibility with service handlers
     val cancelIntent = Intent(this, DownloadService::class.java).apply {
         action = "CANCEL"
         putExtra("VIDEO_ID", uploadId)
     }
-    val cancelPendingIntent = PendingIntent.getService(this, notifId + 1, cancelIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    val cancelPendingIntent = PendingIntent.getService(
+        this,
+        notifId + 1,
+        cancelIntent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
 
     val channelId = if (showNotif) CHANNEL_ID else CHANNEL_SILENT_ID
 
@@ -111,26 +104,35 @@ internal fun DownloadService.createNotification(
         .setContentTitle(displayTitle)
         .setContentText(displayText)
         .setOngoing(!isPaused && statusText == null)
-        .setProgress(100, progress, false)
+        .setProgress(100, progress.coerceIn(0, 100), false)
         .setPriority(if (showNotif) NotificationCompat.PRIORITY_LOW else NotificationCompat.PRIORITY_MIN)
         .setContentIntent(contentIntent)
         .setSilent(true)
         .setOnlyAlertOnce(true)
 
-    // Play/Pause action
     val playPauseAction = if (isPaused || (statusText != null && statusText.contains("Приостановлено"))) {
         val resumeIntent = Intent(this, DownloadService::class.java).apply {
             action = "RESUME"
             putExtra("VIDEO_ID", uploadId)
         }
-        val resumePendingIntent = PendingIntent.getService(this, notifId + 3, resumeIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val resumePendingIntent = PendingIntent.getService(
+            this,
+            notifId + 3,
+            resumeIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         NotificationCompat.Action(android.R.drawable.ic_media_play, "Возобновить", resumePendingIntent)
     } else {
         val pauseIntent = Intent(this, DownloadService::class.java).apply {
             action = "PAUSE"
             putExtra("VIDEO_ID", uploadId)
         }
-        val pausePendingIntent = PendingIntent.getService(this, notifId + 4, pauseIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val pausePendingIntent = PendingIntent.getService(
+            this,
+            notifId + 4,
+            pauseIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         NotificationCompat.Action(android.R.drawable.ic_media_pause, "Пауза", pausePendingIntent)
     }
 
@@ -149,73 +151,140 @@ internal fun DownloadService.updateNotification(
     statusText: String? = null,
     generation: Int? = null
 ) {
-    // If this update was tagged with a generation (i.e. it's a routine progress tick from the
-    // download coroutine) and a newer generation has since been stamped for this upload (the
-    // user tapped pause/resume/cancel), drop it. Otherwise a progress tick that was already
-    // "in flight" when the user paused can land right after the pause notification and silently
-    // overwrite it back to "Downloading", which is what made pause look like it needed two taps.
     if (generation != null && generation != currentGeneration(uploadId)) {
         return
     }
 
     val manager = getSystemService(NotificationManager::class.java) ?: return
-    // Read the setting once per call (it used to be read twice: once here, once in
-    // createNotification). We intentionally do NOT bail out when notifications are disabled:
-    // this is a foreground service and Android requires it to always have an active
-    // notification, so we still post one on the silent/minimal channel. This also keeps the
-    // Pause/Resume/Cancel actions functional even with notifications toggled off.
     val showNotif = com.santiago43rus.rupoop.data.SettingsManager(this).showDownloadNotifications
 
     val notifId = getOrCreateNotifId(uploadId)
     val notification = createNotification(title, progress, uploadId, isAudioTrack, isPaused, statusText, showNotif)
 
-    // Manage foreground state per-upload: keep existing behavior but keyed by uploadId
-    if (foregroundVideoId == null && !isPaused && statusText == null) {
+    // Always satisfy startForegroundService contract when no foreground task is attached yet.
+    if (foregroundVideoId == null && !isPaused && (statusText == null || statusText == "В очереди...")) {
         foregroundVideoId = uploadId
     }
 
     if (foregroundVideoId == uploadId) {
-        // If this upload is the current foreground task, update the foreground notification explicitly.
-        // Calling startForeground with the updated notification ensures immediate UI refresh on all Android versions.
         try {
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(notifId, notification, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
             } else {
                 startForeground(notifId, notification)
             }
             isServiceForeground = true
-            manager.notify(notifId, notification)
         } catch (e: Exception) {
             Log.e("DownloadService", "Error updating foreground notification", e)
             manager.notify(notifId, notification)
         }
     } else {
-        // Non-foreground uploads: simple notify
         manager.notify(notifId, notification)
     }
 }
 
-internal fun DownloadService.showCompleteNotification(title: String, isAudioTrack: Boolean, uploadId: String) {
+/**
+ * Releases the foreground anchor from [finishedUploadId] (transferring it to another running
+ * task if one exists, or stopping foreground with REMOVE otherwise), and explicitly cancels the
+ * ongoing progress notification so it can never remain stuck at 100%.
+ */
+internal fun DownloadService.releaseProgressNotification(finishedUploadId: String) {
     val manager = getSystemService(NotificationManager::class.java)
-    val notifId = getOrCreateNotifId(uploadId)
+    val progressNotifId = getOrCreateNotifId(finishedUploadId)
+
+    synchronized(this) {
+        if (foregroundVideoId == finishedUploadId) {
+            val nextTask = activeTasks.values.firstOrNull { it.videoId != finishedUploadId && it.isRunning }
+            if (nextTask != null) {
+                foregroundVideoId = nextTask.videoId
+                val nextProg = nextTask.currentProgressPercent()
+                val showNotif = com.santiago43rus.rupoop.data.SettingsManager(this).showDownloadNotifications
+                val nextNotifId = getOrCreateNotifId(nextTask.videoId)
+                val nextNotif = createNotification(nextTask.title, nextProg, nextTask.videoId, nextTask.isAudio, false, null, showNotif)
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        startForeground(nextNotifId, nextNotif, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+                    } else {
+                        startForeground(nextNotifId, nextNotif)
+                    }
+                    isServiceForeground = true
+                } catch (e: Exception) {
+                    Log.e("DownloadService", "Error transferring foreground notification", e)
+                    foregroundVideoId = null
+                    isServiceForeground = false
+                    stopForegroundSafely(removeNotification = true)
+                }
+            } else {
+                foregroundVideoId = null
+                isServiceForeground = false
+                stopForegroundSafely(removeNotification = true)
+            }
+        }
+    }
+
+    manager?.cancel(progressNotifId)
+}
+
+internal fun DownloadService.showCompleteNotification(title: String, isAudioTrack: Boolean, uploadId: String) {
+    // Release and cancel the progress notification FIRST, then post completion on its own ID
+    // so Android never keeps FLAG_FOREGROUND_SERVICE / FLAG_ONGOING_EVENT stuck on it or drops it
+    // due to per-ID notification rate limiting right after the final progress update.
+    releaseProgressNotification(uploadId)
+
+    val manager = getSystemService(NotificationManager::class.java) ?: return
+    val completeNotifId = getCompleteNotifId(uploadId)
 
     val intent = Intent(this, Class.forName("com.santiago43rus.rupoop.MainActivity")).apply {
         action = "OPEN_DOWNLOADS"
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
     }
-    val pendingIntent = PendingIntent.getActivity(this, notifId + 5, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    val pendingIntent = PendingIntent.getActivity(
+        this,
+        completeNotifId + 1,
+        intent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
 
     val completeNotif = NotificationCompat.Builder(this, CHANNEL_COMPLETE_ID)
         .setSmallIcon(android.R.drawable.stat_sys_download_done)
         .setContentTitle("Загрузка завершена")
         .setContentText(if (isAudioTrack) "Аудио: $title" else "Видео: $title")
         .setContentIntent(pendingIntent)
+        .setOngoing(false)
         .setAutoCancel(true)
         .build()
 
-    manager?.notify(notifId, completeNotif)
+    manager.notify(completeNotifId, completeNotif)
+}
 
-    // free mapping after a short time could be done; for now keep mapping until app restart to avoid collisions
+internal fun DownloadService.showErrorNotification(title: String, isAudioTrack: Boolean, uploadId: String, error: String?) {
+    releaseProgressNotification(uploadId)
+
+    val manager = getSystemService(NotificationManager::class.java) ?: return
+    val errorNotifId = getCompleteNotifId(uploadId)
+
+    val intent = Intent(this, Class.forName("com.santiago43rus.rupoop.MainActivity")).apply {
+        action = "OPEN_DOWNLOADS"
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+    }
+    val pendingIntent = PendingIntent.getActivity(
+        this,
+        errorNotifId + 1,
+        intent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+
+    val label = if (isAudioTrack) "аудио" else "видео"
+    val errorNotif = NotificationCompat.Builder(this, CHANNEL_COMPLETE_ID)
+        .setSmallIcon(android.R.drawable.stat_notify_error)
+        .setContentTitle("Ошибка загрузки $label: $title")
+        .setContentText(error?.takeIf { it.isNotBlank() } ?: "Не удалось скачать файл")
+        .setContentIntent(pendingIntent)
+        .setOngoing(false)
+        .setAutoCancel(true)
+        .build()
+
+    manager.notify(errorNotifId, errorNotif)
 }
 
 internal fun DownloadService.stopForegroundSafely(removeNotification: Boolean) {

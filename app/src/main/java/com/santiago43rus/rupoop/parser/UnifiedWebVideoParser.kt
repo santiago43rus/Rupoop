@@ -1,6 +1,8 @@
 package com.santiago43rus.rupoop.parser
 
 import android.util.Log
+import com.santiago43rus.rupoop.network.LordfilmSearchEngine
+import com.santiago43rus.rupoop.network.PlatformSearchEngineResolver
 import com.santiago43rus.rupoop.network.RetrofitClient
 import com.santiago43rus.rupoop.network.SearchHttpClient
 import com.santiago43rus.rupoop.util.Base64Compat
@@ -37,7 +39,10 @@ object UnifiedWebVideoParser {
         return patternCache.putIfAbsent(key, compiled) ?: compiled
     }
 
-    suspend fun parse(url: String): ParsedVideo? = withContext(Dispatchers.IO) {
+    suspend fun parse(
+        url: String,
+        allowCrossMirrorFallback: Boolean = true
+    ): ParsedVideo? = withContext(Dispatchers.IO) {
         try {
             val normalizedUrl = normalizeUrl(url)
 
@@ -254,10 +259,33 @@ object UnifiedWebVideoParser {
             }
 
             if (foundPlayerVideos.isNotEmpty()) {
-                val primary = foundPlayerVideos.first()
+                val cleanVideos = foundPlayerVideos.filterNot { isCollapsAdProne(it) }
+                val candidateVideos = if (cleanVideos.isNotEmpty()) cleanVideos else foundPlayerVideos
+                val primary = candidateVideos.first()
+
+                // Collaps (*.interkh.com) performs server-side ad substitution (e.g. Lift promo clip)
+                // into HLS segments. If this Lordfilm page only exposes Collaps, try another healthy
+                // mirror (CdnVideoHub / ShizaHD / Balancer-API) for the same title before falling back.
+                if (allowCrossMirrorFallback && isCollapsAdProne(primary) && PlatformSearchEngineResolver.isLordfilmUrl(normalizedUrl)) {
+                    val altUrls = runCatching {
+                        LordfilmSearchEngine.findCleanAlternativeUrls(title, normalizedUrl)
+                    }.getOrDefault(emptyList())
+                    for (altUrl in altUrls) {
+                        val altParsed = parse(altUrl, allowCrossMirrorFallback = false)
+                        if (altParsed != null && altParsed.streamUrl.isNotBlank() && !isCollapsAdProne(altParsed)) {
+                            Log.i(TAG, "Switched ad-prone Collaps stream on $normalizedUrl to clean ${altParsed.sourceName} from $altUrl")
+                            return@withContext altParsed.copy(
+                                videoUrl = url,
+                                title = if (title.isNotBlank() && title != "Онлайн видео") title else altParsed.title,
+                                thumbnailUrl = thumbnail ?: altParsed.thumbnailUrl
+                            )
+                        }
+                    }
+                }
+
                 val multiPlayerTracks = mutableListOf<AudioTrackSource>()
 
-                foundPlayerVideos.forEachIndexed { pIdx, pv ->
+                candidateVideos.forEachIndexed { pIdx, pv ->
                     val pName = pv.sourceName.ifBlank { "Плеер ${pIdx + 1}" }
                     if (pv.audioTracks.isNotEmpty()) {
                         pv.audioTracks.forEach { tr ->
@@ -354,7 +382,7 @@ object UnifiedWebVideoParser {
                     title = fallbackTitle,
                     thumbnailUrl = fallbackThumbnail,
                     authorName = sourceName,
-                    headers = buildHeaders(iframeUrl),
+                    headers = buildStreamHeaders(resolvedStream, iframeUrl),
                     sourceName = sourceName,
                     episodes = episodes
                 )
@@ -792,24 +820,39 @@ object UnifiedWebVideoParser {
         return prioritizePlayerUrls(results)
     }
 
+    internal fun isCollapsAdProne(video: ParsedVideo): Boolean {
+        return video.sourceName.equals("Collaps", ignoreCase = true) ||
+            video.streamUrl.contains("interkh.com", ignoreCase = true)
+    }
+
     internal fun prioritizePlayerUrls(urls: List<String>): List<String> {
         return urls.distinct().sortedByDescending { url ->
             val lower = url.lowercase()
             when {
                 lower.contains("bd.shizahd") -> 7
                 lower.contains("shortener") || lower.contains("balancer-api") -> 6
-                lower.contains("nextembed") || lower.contains("datavex") || lower.contains("collaps") ||
-                        lower.contains("apicollaps") || lower.contains("svetacdn") ||
-                        lower.contains("ortified") || lower.contains("initem") ||
-                        lower.contains("variyt") || lower.contains("namy") -> 5
                 lower.contains("kodik") || lower.contains("aniqit") || lower.contains("aniboom") -> 5
                 lower.contains("ladoni") || lower.contains("lumex") || lower.contains("voidboost") ||
                         lower.contains("ashdi") || lower.contains("bazon") || lower.contains("vibix") ||
                         lower.contains("ok.ru") || lower.contains("vk.com") || lower.contains("vkvideo.ru") -> 4
+                lower.contains("shizahd") -> 4
+                lower.contains("embed") || lower.contains("player") || lower.contains("video") -> {
+                    // Collaps mirrors often serve ad-replaced HLS segments on *.interkh.com
+                    if (lower.contains("nextembed") || lower.contains("datavex") || lower.contains("collaps") ||
+                        lower.contains("apicollaps") || lower.contains("svetacdn") ||
+                        lower.contains("ortified") || lower.contains("initem") ||
+                        lower.contains("variyt") || lower.contains("namy")) {
+                        1
+                    } else {
+                        3
+                    }
+                }
+                lower.contains("nextembed") || lower.contains("datavex") || lower.contains("collaps") ||
+                        lower.contains("apicollaps") || lower.contains("svetacdn") ||
+                        lower.contains("ortified") || lower.contains("initem") ||
+                        lower.contains("variyt") || lower.contains("namy") -> 1
                 lower.contains("alocdn") || lower.contains("alloha") || lower.contains("algonoew") ||
                         lower.contains("stravers") -> 2
-                lower.contains("shizahd") -> 4
-                lower.contains("embed") || lower.contains("player") || lower.contains("video") -> 3
                 else -> 1
             }
         }
@@ -895,6 +938,36 @@ object UnifiedWebVideoParser {
             "Referer" to targetUrl,
             "Origin" to if (host.isNotEmpty()) "https://$host" else targetUrl
         )
+    }
+
+    /**
+     * OK.ru / VK Video CDN edges (`okcdn.ru`, `vkuser.net`, `vkuservideo.net`) reject segment requests
+     * with HTTP 400 when a third-party `Origin`/`Referer` (such as a Lordfilm mirror or ShizaHD) is sent.
+     */
+    internal fun requiresCleanCdnHeaders(streamUrl: String): Boolean {
+        val lower = streamUrl.lowercase()
+        return lower.contains("okcdn.ru") ||
+            lower.contains("vkuser.net") ||
+            lower.contains("vkuservideo.net") ||
+            lower.contains("vkuseraudio.net") ||
+            lower.contains("bd.shizahd.pro/api/play/")
+    }
+
+    fun buildStreamHeaders(streamUrl: String, pageUrl: String): Map<String, String> {
+        return if (requiresCleanCdnHeaders(streamUrl)) {
+            mapOf("User-Agent" to USER_AGENT)
+        } else {
+            buildHeaders(pageUrl)
+        }
+    }
+
+    fun sanitizePlaybackHeaders(streamUrl: String, existingHeaders: Map<String, String>): Map<String, String> {
+        val ua = existingHeaders["User-Agent"] ?: USER_AGENT
+        return if (requiresCleanCdnHeaders(streamUrl)) {
+            mapOf("User-Agent" to ua)
+        } else {
+            existingHeaders
+        }
     }
 
     private fun extractMetaContent(html: String, property: String): String? {
@@ -1124,9 +1197,10 @@ object UnifiedWebVideoParser {
         }
     }
 
-    private fun cleanTitle(rawTitle: String): String {
+    internal fun cleanTitle(rawTitle: String): String {
         return rawTitle
-            .replace(Regex("""(?i)\s*(?:смотреть онлайн|в хорошем качестве|hd\s*\d+|1080p|720p|бесплатно|все серии).*"""), "")
+            .replace(Regex("""(?i)\s*(?:смотреть\s+онлайн|смотреть\s+на\s+\S+|смотреть\s+бесплатно|в хорошем качестве|hd\s*\d+|1080p|720p|бесплатно|все серии).*"""), "")
+            .replace(Regex("""(?i)\s*(?:на\s+)?(?:лордфильм|лордсериалс?|lordfilm|lordserials?).*"""), "")
             .replace(" - Смотреть онлайн", "")
             .replace(" | Lordfilm", "")
             .replace(" | Лордфильм", "")
@@ -1301,11 +1375,15 @@ object UnifiedWebVideoParser {
                 thumbnailUrl = resolvedThumb,
                 authorName = sourceName,
                 durationSeconds = if (resolvedDuration != null && resolvedDuration > 0) resolvedDuration else null,
-                headers = mapOf(
-                    "User-Agent" to USER_AGENT,
-                    "Referer" to "$origin/",
-                    "Origin" to origin
-                ),
+                headers = if (requiresCleanCdnHeaders(streamUrl)) {
+                    mapOf("User-Agent" to USER_AGENT)
+                } else {
+                    mapOf(
+                        "User-Agent" to USER_AGENT,
+                        "Referer" to "$origin/",
+                        "Origin" to origin
+                    )
+                },
                 sourceName = sourceName,
                 episodes = episodesList.sortedWith(compareBy({ it.seasonNumber }, { it.episodeNumber })),
                 audioTracks = globalAudioTracks
@@ -1322,10 +1400,15 @@ object UnifiedWebVideoParser {
         if (encoded.startsWith("#2") || encoded.startsWith("#3") || encoded.startsWith("#0")) {
             encoded = encoded.substring(2)
         }
-        // Strip ShizaHD/PlayerJS salt tokens inserted inside base64 payload (e.g. /shiza/YWY1UEZR or /s/shiza/XXXXXXXX)
-        val cleaned = encoded
-            .replace(Regex("""/(?:s/)?shiza/[A-Za-z0-9]{8}"""), "")
-            .replace(Regex("""\s+"""), "")
+        // Iteratively strip ShizaHD/PlayerJS salt tokens (they can be nested like /sh/shiza/dWFKSVJsiza/YWY1UEZR)
+        val shizaSaltRegex = Regex("""/(?:s/)?shiza/[A-Za-z0-9]{8}""")
+        var cleaned = encoded
+        repeat(20) {
+            val next = cleaned.replace(shizaSaltRegex, "")
+            if (next == cleaned) return@repeat
+            cleaned = next
+        }
+        cleaned = cleaned.replace(Regex("""\s+"""), "")
 
         val candidates = listOf(
             cleaned,
@@ -1402,7 +1485,7 @@ object UnifiedWebVideoParser {
                     title = fallbackTitle,
                     thumbnailUrl = fallbackThumbnail,
                     authorName = sourceName,
-                    headers = buildHeaders(iframeUrl),
+                    headers = buildStreamHeaders(streamUrl, iframeUrl),
                     sourceName = sourceName
                 )
             }
@@ -1427,7 +1510,7 @@ object UnifiedWebVideoParser {
                     title = fallbackTitle,
                     thumbnailUrl = fallbackThumbnail,
                     authorName = sourceName,
-                    headers = buildHeaders(iframeUrl),
+                    headers = buildStreamHeaders(streamUrl, iframeUrl),
                     sourceName = sourceName
                 )
             }
@@ -1451,7 +1534,7 @@ object UnifiedWebVideoParser {
                 title = resolvedTitle,
                 thumbnailUrl = fallbackThumbnail,
                 authorName = sourceName,
-                headers = buildHeaders(iframeUrl),
+                headers = buildStreamHeaders(primaryStream, iframeUrl),
                 sourceName = sourceName,
                 episodes = sortedEpisodes,
                 audioTracks = sortedEpisodes.firstOrNull()?.audioTracks?.takeIf { it.isNotEmpty() } ?: topAudioTracks

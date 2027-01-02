@@ -37,6 +37,7 @@ internal fun TabletRail(
         ) {
             for (item in listOf(NavItem.HOME, NavItem.LIVE, NavItem.SUBSCRIPTIONS, NavItem.LIBRARY)) {
                 val (title, icon) = when (item) {
+                    NavItem.SHORTS -> "Шортс" to Icons.Default.Whatshot
                     NavItem.HOME -> "Главная" to Icons.Default.Home
                     NavItem.LIVE -> "Стримы" to Icons.Default.Sensors
                     NavItem.SUBSCRIPTIONS -> "Подписки" to Icons.Default.Subscriptions

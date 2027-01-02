@@ -56,6 +56,12 @@ object VkSearchEngine {
         Pattern.compile("""/id(\d+)(?:$|[/?#])""", Pattern.CASE_INSENSITIVE)
     private val LIVE_BLOG_BLOCK_PATTERN: Pattern =
         Pattern.compile("""\{[^{}]*"blogUrl":"([^"]+)"[^{}]*"isOnline":true[^{}]*\}""")
+    private val LIVE_EMBED_URL_PATTERN: Pattern =
+        Pattern.compile(""""embedUrl":"https:\\?/\\?/live\.vkvideo\.ru\\?/app\\?/embed\\?/([^"?#/]+)""")
+    private val LIVE_CATEGORY_OBJECT_PATTERN: Pattern =
+        Pattern.compile(""""category"\s*:\s*\{[^{}]*\}""")
+    private val LIVE_USER_OBJECT_PATTERN: Pattern =
+        Pattern.compile(""""user"\s*:\s*\{([^{}]*)\}""")
     private val LIVE_STREAM_PREVIEW_PATTERN: Pattern =
         Pattern.compile(""""previewUrl":"([^"]+)"""")
     private val LIVE_STREAM_TITLE_PATTERN: Pattern =
@@ -149,15 +155,85 @@ object VkSearchEngine {
         val result = ArrayList<SearchResult>()
         val seenSlugs = HashSet<String>()
 
-        // Поиск всех вхождений "isOnline":true и извлечение соседнего JSON-фрагмента
+        // Primary SSR format on live.vkvideo.ru: each live stream object has embedUrl + isOnline:true + user{...}
+        val embedMatcher = LIVE_EMBED_URL_PATTERN.matcher(html)
+        while (embedMatcher.find() && result.size < 30) {
+            val blogUrl = embedMatcher.group(1)?.trim()?.takeIf {
+                it.isNotBlank() && !it.contains(" ") && it.length <= 64
+            } ?: continue
+
+            val objBounds = findEnclosingJsonObjectBounds(html, embedMatcher.start())
+            val window = if (objBounds != null) {
+                html.substring(objBounds.first, objBounds.second)
+            } else {
+                val start = (embedMatcher.start() - 1800).coerceAtLeast(0)
+                val end = (embedMatcher.end() + 1800).coerceAtMost(html.length)
+                html.substring(start, end)
+            }
+
+            if (!window.contains("\"isOnline\":true")) continue
+            if (!seenSlugs.add(blogUrl.lowercase())) continue
+
+            val withoutCategory = LIVE_CATEGORY_OBJECT_PATTERN.matcher(window).replaceAll("")
+            val rawTitle = extractLastMatch(LIVE_STREAM_TITLE_PATTERN, withoutCategory) ?: continue
+            val title = HtmlTextUtils.unescapeHtml(unescapeSlashes(rawTitle)).trim()
+            if (title.isBlank() || title.contains("поможем стримеру найти название", ignoreCase = true)) continue
+
+            val preview = extractLastMatch(LIVE_STREAM_PREVIEW_PATTERN, withoutCategory)
+                ?.let { unescapeSlashes(it) }
+                ?.takeIf { it.startsWith("http") }
+
+            val viewers = extractLastMatch(LIVE_STREAM_VIEWERS_PATTERN, withoutCategory)?.toIntOrNull()
+            val userMatcher = LIVE_USER_OBJECT_PATTERN.matcher(window)
+            val userBlock = if (userMatcher.find()) userMatcher.group(1).orEmpty() else window
+            val nick = extractLastMatch(LIVE_NICK_PATTERN, userBlock)
+                ?.let { HtmlTextUtils.unescapeHtml(unescapeSlashes(it)) }
+                ?.takeIf { it.isNotBlank() }
+                ?: blogUrl
+            val avatar = extractLastMatch(LIVE_AVATAR_PATTERN, userBlock)
+                ?.let { unescapeSlashes(it) }
+                ?.takeIf { it.startsWith("http") }
+
+            if (qLower.isNotEmpty() &&
+                !title.lowercase().contains(qLower) &&
+                !nick.lowercase().contains(qLower) &&
+                !blogUrl.lowercase().contains(qLower)
+            ) {
+                continue
+            }
+
+            result.add(
+                SearchResult(
+                    videoUrl = "https://live.vkvideo.ru/$blogUrl",
+                    title = title,
+                    thumbnailUrl = preview,
+                    author = Author(
+                        name = nick,
+                        avatarUrl = avatar,
+                        platform = "VK",
+                        url = "https://live.vkvideo.ru/$blogUrl"
+                    ),
+                    duration = 0,
+                    hits = viewers,
+                    isLivestream = true,
+                    isOnAir = true,
+                    streamType = "broadcast",
+                    isLiveOverride = true
+                )
+            )
+        }
+
+        if (result.isNotEmpty()) return result
+
+        // Fallback: scan around "isOnline":true for "blogUrl"
         var searchFrom = 0
         while (searchFrom < html.length && result.size < 20) {
             val idx = html.indexOf("\"isOnline\":true", searchFrom)
             if (idx == -1) break
             searchFrom = idx + 15
 
-            val start = (idx - 1200).coerceAtLeast(0)
-            val end = (idx + 1200).coerceAtMost(html.length)
+            val start = (idx - 1800).coerceAtLeast(0)
+            val end = (idx + 1800).coerceAtMost(html.length)
             val window = html.substring(start, end)
 
             val slugMatch = Pattern.compile(""""blogUrl":"([^"]+)"""").matcher(window)
@@ -171,16 +247,17 @@ object VkSearchEngine {
             val blogUrl = slugs.lastOrNull() ?: continue
             if (!seenSlugs.add(blogUrl.lowercase())) continue
 
-            val rawTitle = extractLastMatch(LIVE_STREAM_TITLE_PATTERN, window)
+            val withoutCategory = LIVE_CATEGORY_OBJECT_PATTERN.matcher(window).replaceAll("")
+            val rawTitle = extractLastMatch(LIVE_STREAM_TITLE_PATTERN, withoutCategory)
                 ?: continue
             val title = HtmlTextUtils.unescapeHtml(unescapeSlashes(rawTitle)).trim()
             if (title.isBlank() || title.contains("поможем стримеру найти название", ignoreCase = true)) continue
 
-            val preview = extractLastMatch(LIVE_STREAM_PREVIEW_PATTERN, window)
+            val preview = extractLastMatch(LIVE_STREAM_PREVIEW_PATTERN, withoutCategory)
                 ?.let { unescapeSlashes(it) }
                 ?.takeIf { it.startsWith("http") }
 
-            val viewers = extractLastMatch(LIVE_STREAM_VIEWERS_PATTERN, window)?.toIntOrNull()
+            val viewers = extractLastMatch(LIVE_STREAM_VIEWERS_PATTERN, withoutCategory)?.toIntOrNull()
             val nick = extractLastMatch(LIVE_NICK_PATTERN, window)
                 ?.let { HtmlTextUtils.unescapeHtml(unescapeSlashes(it)) }
                 ?.takeIf { it.isNotBlank() }
@@ -218,6 +295,41 @@ object VkSearchEngine {
             )
         }
         return result
+    }
+
+    private fun findEnclosingJsonObjectBounds(text: String, insideIndex: Int): Pair<Int, Int>? {
+        val maxScan = 3500
+        var depth = 0
+        var start = -1
+        var i = insideIndex
+        while (i >= 0 && insideIndex - i <= maxScan) {
+            val c = text[i]
+            if (c == '}') depth++
+            else if (c == '{') {
+                if (depth == 0) {
+                    start = i
+                    break
+                }
+                depth--
+            }
+            i--
+        }
+        if (start == -1) return null
+
+        depth = 0
+        var j = start
+        while (j < text.length && j - start <= maxScan * 2) {
+            val c = text[j]
+            if (c == '{') depth++
+            else if (c == '}') {
+                depth--
+                if (depth == 0) {
+                    return start to (j + 1)
+                }
+            }
+            j++
+        }
+        return null
     }
 
     private fun extractLastMatch(pattern: Pattern, text: String): String? {

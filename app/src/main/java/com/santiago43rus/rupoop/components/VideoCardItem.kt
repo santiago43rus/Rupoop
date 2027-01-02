@@ -247,7 +247,9 @@ fun VideoCardItem(
                     Text(
                         platformName,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                     )
                 } else {
                     val viewsText = if (video.hits != null && video.hits > 0) formatViewCount(video.hits) else ""
@@ -261,7 +263,7 @@ fun VideoCardItem(
                         maxLines = 1,
                         modifier = Modifier
                             .then(if (isChannelClickable) Modifier.clickable { onAuthorClick(authorToNavigate) } else Modifier)
-                            .basicMarquee(iterations = 1)
+                            .basicMarquee(iterations = Int.MAX_VALUE)
                     )
                     if (timeAgoText.isNotEmpty()) {
                         Text(
@@ -269,7 +271,7 @@ fun VideoCardItem(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                         )
                     }
                 }
@@ -302,7 +304,9 @@ fun VideoCardItem(
                         DropdownMenuItem(text = { Text("В плейлист") }, onClick = { showMenu = false; onMoreClick("playlist") }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.PlaylistAdd, null) })
                         DropdownMenuItem(text = { Text("Смотреть позже") }, onClick = { showMenu = false; onMoreClick("later") }, leadingIcon = { Icon(Icons.Default.WatchLater, null) })
                         DropdownMenuItem(text = { Text("Поделиться") }, onClick = { showMenu = false; onMoreClick("share") }, leadingIcon = { Icon(Icons.Default.Share, null) })
-                        DropdownMenuItem(text = { Text("Скачать") }, onClick = { showMenu = false; onMoreClick("download") }, leadingIcon = { Icon(Icons.Outlined.Download, null) })
+                        if (!isLordfilm) {
+                            DropdownMenuItem(text = { Text("Скачать") }, onClick = { showMenu = false; onMoreClick("download") }, leadingIcon = { Icon(Icons.Outlined.Download, null) })
+                        }
                         DropdownMenuItem(text = { Text("Слушать как аудио") }, onClick = { showMenu = false; onMoreClick("audio_only") }, leadingIcon = { Icon(Icons.Default.MusicNote, null) })
                     }
                 }

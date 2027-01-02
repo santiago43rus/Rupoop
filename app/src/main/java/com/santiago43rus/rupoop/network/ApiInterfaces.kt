@@ -58,6 +58,21 @@ interface RutubeApi {
         @Query("page") page: Int = 1,
         @Query("limit") limit: Int = 20
     ): SearchResponse
+
+    @GET("pangolin/api/web/shorts/lenta/")
+    suspend fun getShorts(
+        @Query("page") page: Int = 1,
+        @Query("limit") limit: Int = 20,
+        @Query("is_next") isNext: Boolean? = null,
+        @Header("Referer") referer: String = "https://rutube.ru/shorts/"
+    ): RutubeShortsResponse
+
+    @GET("pangolin/api/web/shorts/lenta/{id}/")
+    suspend fun getShortsByVideo(
+        @Path("id") videoId: String,
+        @Query("limit") limit: Int = 20,
+        @Header("Referer") referer: String = "https://rutube.ru/shorts/"
+    ): RutubeShortsResponse
 }
 
 interface GistApi {

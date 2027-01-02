@@ -172,22 +172,24 @@ fun TvVideoInfoPanel(
                                 }
                             }
 
-                            // Кнопка подписки
-                            Button(
-                                onClick = { onToggleSubscription(author) },
-                                colors = ButtonDefaults.colors(
-                                    containerColor = if (isSubscribed) colorScheme.surfaceVariant else colorScheme.surface,
-                                    contentColor = colorScheme.onSurface,
-                                    focusedContainerColor = colorScheme.surfaceVariant,
-                                    focusedContentColor = colorScheme.onSurface
-                                )
-                            ) {
-                                Icon(
-                                    imageVector = if (isSubscribed) Icons.Filled.Notifications else Icons.Outlined.NotificationsNone,
-                                    contentDescription = null
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(if (isSubscribed) "Подписка оформлена" else "Подписаться")
+                            // Кнопка подписки (скрыта для Lordfilm и Одноклассников)
+                            if (!isLordfilm && !isOk) {
+                                Button(
+                                    onClick = { onToggleSubscription(author) },
+                                    colors = ButtonDefaults.colors(
+                                        containerColor = if (isSubscribed) colorScheme.surfaceVariant else colorScheme.surface,
+                                        contentColor = colorScheme.onSurface,
+                                        focusedContainerColor = colorScheme.surfaceVariant,
+                                        focusedContentColor = colorScheme.onSurface
+                                    )
+                                ) {
+                                    Icon(
+                                        imageVector = if (isSubscribed) Icons.Filled.Notifications else Icons.Outlined.NotificationsNone,
+                                        contentDescription = null
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(if (isSubscribed) "Подписка оформлена" else "Подписаться")
+                                }
                             }
                         }
                     }

@@ -232,7 +232,8 @@ fun TvVideoCard(
                         color = colorScheme.onSurfaceVariant,
                         fontSize = 11.sp,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = if (isFocused) Modifier.basicMarquee(iterations = Int.MAX_VALUE) else Modifier
                     )
                     if (!isLordfilm && timeAgoText.isNotEmpty()) {
                         Text(
@@ -240,7 +241,8 @@ fun TvVideoCard(
                             color = colorScheme.onSurfaceVariant,
                             fontSize = 10.sp,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = if (isFocused) Modifier.basicMarquee(iterations = Int.MAX_VALUE) else Modifier
                         )
                     }
                 }

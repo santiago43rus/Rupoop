@@ -27,7 +27,6 @@ import com.santiago43rus.rupoop.data.*
 import com.santiago43rus.rupoop.service.DownloadService
 import com.santiago43rus.rupoop.util.LibrarySubScreen
 import com.santiago43rus.rupoop.util.extractId
-import kotlinx.coroutines.delay
 import java.io.File
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -70,7 +69,7 @@ fun LibraryContent(vm: AppViewModel, listState: LazyListState) {
                             pendingDeleteAction = { fromGist -> vm.removeFromHistory(item.videoId, fromGist) }
                         }
                         "share" -> vm.shareVideo(video)
-                        "download" -> vm.showDownloadDialog = video
+                        "download" -> vm.requestDownload(video)
                         "later" -> vm.toggleWatchLater(video)
                         "playlist" -> vm.showPlaylistDialog = video
                     }
@@ -133,13 +132,13 @@ fun LibraryContent(vm: AppViewModel, listState: LazyListState) {
             deleteDialogMessage = "Вы уверены, что хотите удалить это видео из списка понравившихся?"
             deleteDialogShowGist = vm.isAuthenticated
             pendingDeleteAction = { fromGist -> vm.removeFromLiked(video, fromGist) }
-        }, { vm.showDownloadDialog = it })
+        }, { vm.requestDownload(it) })
         LibrarySubScreen.WATCH_LATER -> VideoListScreen(vm.userRegistry.watchLater, { v -> vm.playVideo(v, vm.userRegistry.watchLater, true) }, { vm.loadAuthorVideos(it, false) }, { vm.shareVideo(it) }, { video ->
             deleteDialogTitle = "Удалить из \"Смотреть позже\""
             deleteDialogMessage = "Вы уверены, что хотите удалить это видео из списка \"Смотреть позже\"?"
             deleteDialogShowGist = vm.isAuthenticated
             pendingDeleteAction = { fromGist -> vm.removeFromWatchLater(video, fromGist) }
-        }, { vm.showDownloadDialog = it })
+        }, { vm.requestDownload(it) })
         LibrarySubScreen.PLAYLISTS -> {
             var renamingPlaylist by remember { mutableStateOf<Playlist?>(null) }
 
@@ -205,10 +204,8 @@ fun LibraryContent(vm: AppViewModel, listState: LazyListState) {
         LibrarySubScreen.DOWNLOADS -> {
             val downloads by vm.downloadTracker.downloads.collectAsState()
             LaunchedEffect(Unit) {
-                vm.downloadTracker.indexSavedFiles()
-                while (true) {
-                    delay(1000)
-                    vm.downloadTracker.refresh()
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    vm.downloadTracker.indexSavedFiles()
                 }
             }
             DownloadsScreen(
@@ -250,25 +247,33 @@ fun LibraryContent(vm: AppViewModel, listState: LazyListState) {
                             vm.getApplication<Application>().startService(intent)
                             vm.downloadTracker.removeDownload(videoId)
                         } else {
-                            item?.filePath?.let { path ->
+                            val path = item?.filePath
+                            if (path.isNullOrBlank()) {
+                                vm.downloadTracker.removeDownload(videoId)
+                            } else {
                                 val file = File(path)
-                                var deleted = false
-                                try {
-                                    if (file.exists() && file.delete()) {
-                                        deleted = true
-                                    }
-                                } catch (_: Exception) {}
-
-                                if (deleted) {
+                                if (!file.exists()) {
                                     vm.downloadTracker.removeDownload(videoId)
                                 } else {
-                                    val uri = vm.downloadTracker.getUriFromFilePath(context, path)
-                                    if (uri != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                                        val pi = MediaStore.createDeleteRequest(context.contentResolver, listOf(uri))
-                                        pendingDeleteVideoId = videoId
-                                        deleteLauncher.launch(androidx.activity.result.IntentSenderRequest.Builder(pi.intentSender).build())
-                                    } else {
+                                    var deleted = false
+                                    try {
+                                        if (file.delete()) {
+                                            deleted = true
+                                        }
+                                    } catch (_: Exception) {}
+
+                                    if (deleted) {
                                         vm.downloadTracker.removeDownload(videoId)
+                                    } else {
+                                        val uri = vm.downloadTracker.getUriFromFilePath(context, path)
+                                        if (uri != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                            val pi = MediaStore.createDeleteRequest(context.contentResolver, listOf(uri))
+                                            pendingDeleteVideoId = videoId
+                                            deleteLauncher.launch(androidx.activity.result.IntentSenderRequest.Builder(pi.intentSender).build())
+                                        } else {
+                                            vm.downloadTracker.deleteFile(path)
+                                            vm.downloadTracker.removeDownload(videoId)
+                                        }
                                     }
                                 }
                             }
@@ -278,10 +283,20 @@ fun LibraryContent(vm: AppViewModel, listState: LazyListState) {
                 onRetry = { videoId ->
                     val item = downloads.find { it.videoId == videoId }
                     if (item != null) {
-                        val realId = videoId.substringBefore("___")
-                        val video = SearchResult(videoUrl = "https://rutube.ru/video/$realId/", title = item.title, thumbnailUrl = item.thumbnailUrl)
-                        val isAudio = item.filePath?.endsWith(".mp3") == true || item.filePath?.endsWith(".m4a") == true
-                        vm.startDownload(video, isAudio)
+                        val hasPartialFile = item.filePath?.let { File(it).let { f -> f.exists() && f.length() > 0L } } == true
+                        if (hasPartialFile || item.downloadedSegments > 0) {
+                            val intent = Intent(vm.getApplication(), DownloadService::class.java).apply {
+                                action = "RESUME"
+                                putExtra("VIDEO_ID", videoId)
+                            }
+                            vm.getApplication<Application>().startService(intent)
+                        } else {
+                            val realId = videoId.substringBefore("___")
+                            val retryUrl = item.sourceUrl?.takeIf { it.isNotBlank() } ?: "https://rutube.ru/video/$realId/"
+                            val video = SearchResult(videoUrl = retryUrl, title = item.title, thumbnailUrl = item.thumbnailUrl)
+                            val isAudio = item.filePath?.endsWith(".mp3") == true || item.filePath?.endsWith(".m4a") == true
+                            vm.startDownload(video, isAudio, qualityOverride = item.quality.ifBlank { null }, headersOverride = item.headers)
+                        }
                     }
                 },
                 onPlay = { item ->

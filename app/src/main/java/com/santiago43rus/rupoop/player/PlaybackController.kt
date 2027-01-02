@@ -549,13 +549,16 @@ class PlaybackController(
         videoLoadingJob?.cancel()
         videoLoadingJob = scope.launch {
             var playStreamUrl = track.streamUrl
-            var playHeaders = currentVideoHeaders
+            var playHeaders = com.santiago43rus.rupoop.parser.UnifiedWebVideoParser.sanitizePlaybackHeaders(playStreamUrl, currentVideoHeaders)
 
-            if (!playStreamUrl.endsWith(".m3u8") && !playStreamUrl.endsWith(".mp4") && !playStreamUrl.endsWith(".mkv") && !playStreamUrl.contains(".m3u8")) {
+            if (!UniversalVideoParser.isDirectMediaUrl(playStreamUrl) && !playStreamUrl.contains(".m3u8", ignoreCase = true)) {
                 val parsed = withContext(Dispatchers.IO) { UniversalVideoParser.parse(playStreamUrl, currentVideoHeaders) }
                 if (parsed != null && parsed.streamUrl.isNotBlank()) {
                     playStreamUrl = parsed.streamUrl
-                    playHeaders = parsed.headers.ifEmpty { currentVideoHeaders }
+                    playHeaders = com.santiago43rus.rupoop.parser.UnifiedWebVideoParser.sanitizePlaybackHeaders(
+                        playStreamUrl,
+                        parsed.headers.ifEmpty { currentVideoHeaders }
+                    )
                 }
             }
 
@@ -614,14 +617,17 @@ class PlaybackController(
             videoLoadingJob?.cancel()
             videoLoadingJob = scope.launch {
                 var playStreamUrl = ep.streamUrl
-                var playHeaders = currentVideoHeaders
+                var playHeaders = com.santiago43rus.rupoop.parser.UnifiedWebVideoParser.sanitizePlaybackHeaders(playStreamUrl, currentVideoHeaders)
 
                 // If ep.streamUrl is a web page link (e.g. from Lordfilm serial episode page), resolve it via parser
-                if (!playStreamUrl.endsWith(".m3u8") && !playStreamUrl.endsWith(".mp4") && !playStreamUrl.endsWith(".mkv") && !playStreamUrl.contains(".m3u8")) {
+                if (!UniversalVideoParser.isDirectMediaUrl(playStreamUrl) && !playStreamUrl.contains(".m3u8", ignoreCase = true)) {
                     val parsed = withContext(Dispatchers.IO) { UniversalVideoParser.parse(playStreamUrl, currentVideoHeaders) }
                     if (parsed != null && parsed.streamUrl.isNotBlank()) {
                         playStreamUrl = parsed.streamUrl
-                        playHeaders = parsed.headers.ifEmpty { currentVideoHeaders }
+                        playHeaders = com.santiago43rus.rupoop.parser.UnifiedWebVideoParser.sanitizePlaybackHeaders(
+                            playStreamUrl,
+                            parsed.headers.ifEmpty { currentVideoHeaders }
+                        )
                     }
                 }
 

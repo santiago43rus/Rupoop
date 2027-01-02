@@ -2,7 +2,6 @@ package com.santiago43rus.rupoop.screen
 
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -123,15 +122,17 @@ fun RutubeAppOverlays(
 
     // Download quality & audio track picker dialog
     vm.showDownloadDialog?.let { video ->
-        var isLoadingOptions by remember(video.videoUrl) { mutableStateOf(true) }
-        var resolvedStreamUrl by remember(video.videoUrl) { mutableStateOf<String?>(null) }
-        var resolvedHeaders by remember(video.videoUrl) { mutableStateOf<Map<String, String>>(emptyMap()) }
-        var availableHeights by remember(video.videoUrl) { mutableStateOf(listOf(1080, 720, 480, 360)) }
-        var availableAudio by remember(video.videoUrl) { mutableStateOf<List<HlsVariantPicker.HlsAudioOption>>(emptyList()) }
+        var reloadKey by remember(video.videoUrl) { mutableIntStateOf(0) }
+        var isLoadingOptions by remember(video.videoUrl, reloadKey) { mutableStateOf(true) }
+        var loadFailed by remember(video.videoUrl, reloadKey) { mutableStateOf(false) }
+        var resolvedStreamUrl by remember(video.videoUrl, reloadKey) { mutableStateOf<String?>(null) }
+        var resolvedHeaders by remember(video.videoUrl, reloadKey) { mutableStateOf<Map<String, String>>(emptyMap()) }
+        var availableHeights by remember(video.videoUrl, reloadKey) { mutableStateOf<List<Int>>(emptyList()) }
+        var availableAudio by remember(video.videoUrl, reloadKey) { mutableStateOf<List<HlsVariantPicker.HlsAudioOption>>(emptyList()) }
         var selectedQuality by remember(video.videoUrl) { mutableStateOf(vm.settingsManager.downloadQuality.ifBlank { "1080" }) }
-        var selectedAudioTrack by remember(video.videoUrl) { mutableStateOf<HlsVariantPicker.HlsAudioOption?>(null) }
+        var selectedAudioTrack by remember(video.videoUrl, reloadKey) { mutableStateOf<HlsVariantPicker.HlsAudioOption?>(null) }
 
-        LaunchedEffect(video.videoUrl) {
+        LaunchedEffect(video.videoUrl, reloadKey) {
             val rawUrl = video.videoUrl
             val isExternal = UniversalVideoParser.isHttpUrl(rawUrl) && !UniversalVideoParser.isRutubeUrl(rawUrl)
             withContext(Dispatchers.IO) {
@@ -146,114 +147,64 @@ fun RutubeAppOverlays(
                     if (!stream.isNullOrBlank()) {
                         resolvedStreamUrl = stream
                         resolvedHeaders = parsed?.headers ?: emptyMap()
-                        val heights = HlsVariantPicker.listVideoHeights(stream)
+                        val heights = HlsVariantPicker.listVideoHeights(stream, resolvedHeaders)
                         if (heights.isNotEmpty()) {
                             availableHeights = heights
                             if (selectedQuality.toIntOrNull() !in heights) {
                                 selectedQuality = heights.first().toString()
                             }
                         }
-                        availableAudio = HlsVariantPicker.listAudioRenditions(stream)
+                        availableAudio = HlsVariantPicker.listAudioRenditions(stream, resolvedHeaders)
                         if (selectedAudioTrack == null && availableAudio.isNotEmpty()) {
                             selectedAudioTrack = availableAudio.firstOrNull {
                                 it.language?.startsWith("ru", ignoreCase = true) == true
                             } ?: availableAudio.first()
                         }
+                    } else {
+                        loadFailed = true
                     }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
                 } catch (_: Exception) {
+                    loadFailed = true
                 } finally {
                     isLoadingOptions = false
                 }
             }
         }
 
-        AlertDialog(
-            onDismissRequest = { vm.showDownloadDialog = null },
-            title = { Text("Скачать видео") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (isLoadingOptions) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                            Text("Определение доступных качеств…", style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-                    Text("Качество видео:", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        availableHeights.take(4).forEach { h ->
-                            val qStr = h.toString()
-                            FilterChip(
-                                selected = selectedQuality == qStr,
-                                onClick = { selectedQuality = qStr },
-                                label = { Text("${h}p") }
-                            )
-                        }
-                    }
-                    if (availableAudio.size > 1) {
-                        Text("Аудиодорожка:", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                        availableAudio.forEach { audioOpt ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { selectedAudioTrack = audioOpt }
-                                    .padding(vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                RadioButton(
-                                    selected = selectedAudioTrack?.url == audioOpt.url,
-                                    onClick = { selectedAudioTrack = audioOpt }
-                                )
-                                Text(audioOpt.label, style = MaterialTheme.typography.bodyMedium)
-                            }
-                        }
-                    }
-                }
+        com.santiago43rus.rupoop.components.DownloadOptionsDialog(
+            videoTitle = video.title,
+            isLoading = isLoadingOptions,
+            loadFailed = loadFailed,
+            availableHeights = availableHeights,
+            selectedQuality = selectedQuality,
+            onSelectQuality = { selectedQuality = it },
+            availableAudio = availableAudio,
+            selectedAudioTrack = selectedAudioTrack,
+            onSelectAudioTrack = { selectedAudioTrack = it },
+            onRetryLoad = { reloadKey++ },
+            onDownloadVideo = {
+                vm.startDownload(
+                    video = video,
+                    isAudio = false,
+                    qualityOverride = selectedQuality,
+                    streamUrlOverride = resolvedStreamUrl,
+                    headersOverride = resolvedHeaders
+                )
+                vm.showDownloadDialog = null
             },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        vm.startDownload(
-                            video = video,
-                            isAudio = false,
-                            qualityOverride = selectedQuality,
-                            streamUrlOverride = resolvedStreamUrl,
-                            headersOverride = resolvedHeaders
-                        )
-                        vm.showDownloadDialog = null
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color.White,
-                        contentColor = Color.Black
-                    ),
-                    shape = RoundedCornerShape(50)
-                ) {
-                    Text("Видео ${selectedQuality}p", fontWeight = FontWeight.Medium)
-                }
+            onDownloadAudio = {
+                vm.startDownload(
+                    video = video,
+                    isAudio = true,
+                    qualityOverride = selectedQuality,
+                    streamUrlOverride = selectedAudioTrack?.url ?: resolvedStreamUrl,
+                    headersOverride = resolvedHeaders
+                )
+                vm.showDownloadDialog = null
             },
-            dismissButton = {
-                Button(
-                    onClick = {
-                        vm.startDownload(
-                            video = video,
-                            isAudio = true,
-                            qualityOverride = selectedQuality,
-                            streamUrlOverride = selectedAudioTrack?.url ?: resolvedStreamUrl,
-                            headersOverride = resolvedHeaders
-                        )
-                        vm.showDownloadDialog = null
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color.White,
-                        contentColor = Color.Black
-                    ),
-                    shape = RoundedCornerShape(50)
-                ) {
-                    Text("Аудио (M4A)", fontWeight = FontWeight.Medium)
-                }
-            }
+            onDismiss = { vm.showDownloadDialog = null }
         )
     }
 

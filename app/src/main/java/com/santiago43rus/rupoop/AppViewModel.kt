@@ -49,7 +49,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     val authManager = GitHubAuthManager(context)
     val syncManager = GistSyncManager(RetrofitClient.gistApi, registryManager, settingsManager)
     val backupManager = BackupManager(registryManager, settingsManager)
-    val downloadTracker = DownloadTracker(context)
+    val downloadTracker = DownloadTracker.getInstance(context)
     val lan = LanSyncManager(context, registryManager, settingsManager, viewModelScope) { merged ->
         userRegistry = merged
         settingsManager.applyAppSettings(merged.appSettings)
@@ -293,6 +293,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         playVideo(video, null)
     }
 
+    fun requestDownload(video: SearchResult) {
+        if (settingsManager.askDownloadQuality) {
+            showDownloadDialog = video
+        } else {
+            startDownload(
+                video = video,
+                isAudio = false,
+                qualityOverride = settingsManager.downloadQuality.ifBlank { "1080" }
+            )
+        }
+    }
+
     fun startDownload(
         video: SearchResult,
         isAudio: Boolean = false,
@@ -331,10 +343,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
                 if (!streamUrl.isNullOrEmpty()) {
                     val selectedQuality = qualityOverride?.takeIf { it.isNotBlank() } ?: settingsManager.downloadQuality
+                    Log.d("RupoopDownload", "startDownload title='${video.title}' external=$isExternal audio=$isAudio quality=$selectedQuality headers=${headersMap.keys}")
                     val serviceIntent = Intent(context, DownloadService::class.java).apply {
                         putExtra("VIDEO_URL", streamUrl)
                         putExtra("TITLE", video.title)
                         putExtra("VIDEO_ID", uniqueId)
+                        putExtra("SOURCE_URL", rawUrl)
                         putExtra("THUMBNAIL_URL", video.thumbnailUrl)
                         putExtra("QUALITY", selectedQuality)
                         putExtra("IS_AUDIO", isAudio)
@@ -349,6 +363,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         context.startService(serviceIntent)
                     }
                 } else {
+                    Log.w("RupoopDownload", "startDownload failed: empty streamUrl for $rawUrl")
                     _snackbarMessage.emit("Не удалось получить ссылку для скачивания")
                 }
             } catch (e: Exception) {

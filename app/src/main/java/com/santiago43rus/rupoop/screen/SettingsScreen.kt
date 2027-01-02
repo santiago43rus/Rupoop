@@ -42,6 +42,7 @@ fun SettingsScreen(
     val registryManager = vm.registryManager
 
     var downloadQuality by remember { mutableStateOf(settingsManager.downloadQuality) }
+    var askDownloadQuality by remember { mutableStateOf(settingsManager.askDownloadQuality) }
     var concurrentDownloads by remember { mutableIntStateOf(settingsManager.maxConcurrentDownloads.coerceIn(1, 4)) }
     var syncFreq by remember { mutableStateOf(settingsManager.syncFrequencyHours.toString()) }
     var cacheSize by remember { mutableStateOf(getCacheSize(context)) }
@@ -57,6 +58,7 @@ fun SettingsScreen(
 
     LaunchedEffect(vm.userRegistry.appSettings) {
         downloadQuality = settingsManager.downloadQuality
+        askDownloadQuality = settingsManager.askDownloadQuality
         concurrentDownloads = settingsManager.maxConcurrentDownloads.coerceIn(1, 4)
         syncFreq = settingsManager.syncFrequencyHours.toString()
         selectedIcon = settingsManager.appIcon
@@ -78,6 +80,7 @@ fun SettingsScreen(
                 themeMode = settingsManager.themeMode
                 selectedIcon = settingsManager.appIcon
                 downloadQuality = settingsManager.downloadQuality
+                askDownloadQuality = settingsManager.askDownloadQuality
                 concurrentDownloads = settingsManager.maxConcurrentDownloads.coerceIn(1, 4)
                 syncFreq = settingsManager.syncFrequencyHours.toString()
                 enabledGenres = settingsManager.enabledGenres
@@ -418,30 +421,63 @@ fun SettingsScreen(
                 modifier = Modifier.fillMaxWidth()
             ) {
                     Column(modifier = Modifier.padding(16.dp)) {
-                    Text("Качество видео для скачивания", style = MaterialTheme.typography.labelMedium)
-                    Spacer(Modifier.height(8.dp))
-                    androidx.compose.foundation.lazy.LazyRow(
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        items(listOf("144", "240", "360", "480", "720", "1080", "1440", "2160")) { q ->
-                            FilterChip(
-                                selected = downloadQuality == q,
-                                onClick = {
-                                    downloadQuality = q
-                                    settingsManager.downloadQuality = q
-                                    val updatedRegistry = registryManager.registry.copy(
-                                        appSettings = registryManager.registry.appSettings.copy(downloadQuality = q)
-                                    )
-                                    registryManager.updateRegistry(updatedRegistry)
-                                    vm.onRegistryUpdate(updatedRegistry, forceDirect = true)
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text("Спрашивать качество каждый раз", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                text = if (askDownloadQuality) {
+                                    "При нажатии «Скачать» откроется выбор качества"
+                                } else {
+                                    "Скачивать сразу в выбранном качестве (или лучшем доступном ниже)"
                                 },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = MaterialTheme.colorScheme.onBackground,
-                                    selectedLabelColor = MaterialTheme.colorScheme.background
-                                ),
-                                label = { Text(q + "p") }
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                        }
+                        Switch(
+                            checked = askDownloadQuality,
+                            onCheckedChange = { checked ->
+                                askDownloadQuality = checked
+                                settingsManager.askDownloadQuality = checked
+                                val updatedRegistry = registryManager.registry.copy(
+                                    appSettings = registryManager.registry.appSettings.copy(askDownloadQuality = checked)
+                                )
+                                registryManager.updateRegistry(updatedRegistry)
+                                vm.onRegistryUpdate(updatedRegistry, forceDirect = true)
+                            }
+                        )
+                    }
+                    if (!askDownloadQuality) {
+                        Spacer(Modifier.height(12.dp))
+                        Text("Качество видео для скачивания", style = MaterialTheme.typography.labelMedium)
+                        Spacer(Modifier.height(8.dp))
+                        androidx.compose.foundation.lazy.LazyRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(listOf("144", "240", "360", "480", "720", "1080", "1440", "2160")) { q ->
+                                FilterChip(
+                                    selected = downloadQuality == q,
+                                    onClick = {
+                                        downloadQuality = q
+                                        settingsManager.downloadQuality = q
+                                        val updatedRegistry = registryManager.registry.copy(
+                                            appSettings = registryManager.registry.appSettings.copy(downloadQuality = q)
+                                        )
+                                        registryManager.updateRegistry(updatedRegistry)
+                                        vm.onRegistryUpdate(updatedRegistry, forceDirect = true)
+                                    },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = MaterialTheme.colorScheme.onBackground,
+                                        selectedLabelColor = MaterialTheme.colorScheme.background
+                                    ),
+                                    label = { Text(q + "p") }
+                                )
+                            }
                         }
                     }
 

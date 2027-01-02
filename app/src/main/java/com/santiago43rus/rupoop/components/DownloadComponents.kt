@@ -246,7 +246,7 @@ fun DownloadsScreen(
             }
         }
 
-        items(downloads) { item ->
+        items(downloads, key = { it.videoId }) { item ->
             DownloadCard(
                 item = item,
                 onPause = { onPause(item.videoId) },

@@ -24,6 +24,7 @@ import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.Sensors
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -222,6 +223,7 @@ fun AppTopBar(
                             vm.currentNav == NavItem.LIBRARY && vm.currentLibSub == LibrarySubScreen.DOWNLOADS -> "Загрузки"
                             else -> when (vm.currentNav) {
                                 NavItem.HOME -> "Rupoop"
+                                NavItem.SHORTS -> "Шортс"
                                 NavItem.LIVE -> "Трансляции"
                                 NavItem.SUBSCRIPTIONS -> "Rupoop"
                                 NavItem.LIBRARY -> "Rupoop"
@@ -254,6 +256,17 @@ fun AppTopBar(
                 // Non-search actions
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (topVisible == null && vm.currentLibSub == LibrarySubScreen.NONE && !vm.isSettingsVisible) {
+                        val isLiveActive = vm.currentNav == NavItem.LIVE
+                        IconButton(onClick = {
+                            vm.currentNav = if (isLiveActive) NavItem.HOME else NavItem.LIVE
+                        }, modifier = Modifier.size(36.dp)) {
+                            Icon(
+                                imageVector = if (isLiveActive) Icons.Filled.Sensors else Icons.Outlined.Sensors,
+                                contentDescription = "Стримы",
+                                tint = if (isLiveActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                         IconButton(onClick = { vm.showOpenUrlDialog = true }, modifier = Modifier.size(if (tablet) 48.dp else 36.dp)) {
                             Icon(Icons.Default.Link, "Открыть по ссылке", modifier = Modifier.size(20.dp))
                         }
